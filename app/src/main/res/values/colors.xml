@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#FCFCFC</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="surface_secondary">#F3F3F3</color>
+    <color name="text_primary">#0D0D0D</color>
+    <color name="text_secondary">#5D5D5D</color>
+    <color name="border">#E8E8E8</color>
+    <!-- Semantic colours, used only for meaningful states -->
+    <color name="semantic_recording">#E02E2A</color>
+    <color name="semantic_success">#008635</color>
+    <color name="semantic_error">#E02E2A</color>
+    <color name="launcher_bg">#0D0D0D</color>
+    <color name="launcher_fg">#FFFFFF</color>
+</resources>

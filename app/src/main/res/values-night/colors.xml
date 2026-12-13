@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#000000</color>
+    <color name="surface">#212121</color>
+    <color name="surface_secondary">#2F2F2F</color>
+    <color name="text_primary">#FFFFFF</color>
+    <color name="text_secondary">#CDCDCD</color>
+    <color name="border">#363636</color>
+    <color name="semantic_recording">#FF6369</color>
+    <color name="semantic_success">#40C977</color>
+    <color name="semantic_error">#FF6369</color>
+</resources>

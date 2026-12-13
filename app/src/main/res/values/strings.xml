@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">BVVR</string>
+
+    <string name="status_ready">Ready</string>
+    <string name="status_recording">Recording</string>
+    <string name="status_paused">Paused</string>
+    <string name="status_paused_interrupted">Paused · Interrupted</string>
+
+    <string name="start_recording">Start Recording</string>
+    <string name="pause">Pause</string>
+    <string name="resume">Resume</string>
+    <string name="stop">Stop</string>
+    <string name="stop_recording">Stop Recording</string>
+
+    <string name="recent_recordings">Recent recordings</string>
+    <string name="view_all">View all</string>
+    <string name="no_recordings_yet">No recordings yet</string>
+    <string name="no_recordings_hint">Recordings you make will appear here.</string>
+
+    <string name="perm_mic_title">Microphone access</string>
+    <string name="perm_mic_body">BVVR needs the microphone to record audio.</string>
+    <string name="perm_mic_allow">Allow Microphone</string>
+    <string name="perm_notif_title">Notifications</string>
+    <string name="perm_notif_body">Shows recording status and a Stop action while BVVR records in the background.</string>
+    <string name="perm_notif_allow">Allow Notifications</string>
+    <string name="open_settings">Open Settings</string>
+
+    <string name="recordings">Recordings</string>
+    <string name="recording_details">Recording details</string>
+    <string name="expand">Expand</string>
+    <string name="collapse">Collapse</string>
+    <string name="play">Play</string>
+    <string name="open_details">Open Details</string>
+
+    <string name="label_started">Started</string>
+    <string name="label_ended">Ended</string>
+    <string name="label_duration">Duration</string>
+    <string name="label_file_size">File size</string>
+    <string name="label_date">Date</string>
+    <string name="label_format">Format</string>
+    <string name="recording_information">Recording Information</string>
+    <string name="audio_format">M4A (AAC)</string>
+
+    <string name="recording_note">Recording Note</string>
+    <string name="save_note">Save Note</string>
+    <string name="note_saved">Note saved</string>
+
+    <string name="rename">Rename</string>
+    <string name="edit_note">Edit Note</string>
+    <string name="share">Share</string>
+    <string name="delete">Delete</string>
+    <string name="cancel">Cancel</string>
+    <string name="recording_name">Recording name</string>
+    <string name="renamed">Recording renamed</string>
+    <string name="delete_title">Delete recording?</string>
+    <string name="delete_message">“%1$s” and its audio file will be permanently deleted.</string>
+    <string name="deleted">Recording deleted</string>
+    <string name="file_missing">The audio file for this recording is missing.</string>
+    <string name="playback_failed">Could not play this recording.</string>
+    <string name="stop_recording_to_play">Stop recording to play audio.</string>
+
+    <string name="notif_channel">Recording</string>
+    <string name="notif_channel_desc">Shown while BVVR is recording</string>
+    <string name="notif_recording">Recording</string>
+    <string name="notif_paused">Recording paused</string>
+
+    <string name="saved">Recording saved</string>
+    <string name="err_storage_full">Storage is full. The recording was stopped and saved.</string>
+    <string name="err_no_space">Not enough free storage to start recording.</string>
+    <string name="err_start">Could not start recording. The microphone may be in use.</string>
+    <string name="err_recording">A recording error occurred. What was recorded has been saved.</string>
+    <string name="err_not_saved">The recording could not be saved.</string>
+    <string name="err_mic_permission">Microphone permission is required to record.</string>
+</resources>
