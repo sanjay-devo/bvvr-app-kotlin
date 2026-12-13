@@ -1,9 +1,14 @@
 package com.bvvr.icc.ui
 
+import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.ColorStateList
 import android.content.Intent
 import android.graphics.Rect
 import android.os.Bundle
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.View
@@ -13,6 +18,7 @@ import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.view.menu.MenuBuilder
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.widget.doAfterTextChanged
@@ -64,6 +70,7 @@ class DetailsActivity : AppCompatActivity() {
         binding.toolbar.setNavigationOnClickListener { onBackPressedDispatcher.onBackPressed() }
         binding.toolbar.inflateMenu(R.menu.menu_details)
         binding.toolbar.overflowIcon?.setTint(ContextCompat.getColor(this, R.color.text_primary))
+        styleMenu()
         binding.toolbar.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 R.id.action_rename -> showRenameDialog()
@@ -90,10 +97,6 @@ class DetailsActivity : AppCompatActivity() {
         })
 
         binding.noteInput.doAfterTextChanged { onNoteEdited() }
-        binding.btnSaveNote.setOnClickListener { saveNoteNow(manual = true) }
-        binding.btnRenameIcon.setOnClickListener { showRenameDialog() }
-        binding.btnShare.setOnClickListener { share() }
-        binding.btnDelete.setOnClickListener { confirmDelete() }
 
         setupSwipe()
 
@@ -110,6 +113,25 @@ class DetailsActivity : AppCompatActivity() {
         super.onStop()
     }
 
+    /** Overflow menu shows icons; Delete is red (icon and text). */
+    @SuppressLint("RestrictedApi")
+    private fun styleMenu() {
+        val menu = binding.toolbar.menu
+        (menu as? MenuBuilder)?.setOptionalIconsVisible(true)
+        val normal = ContextCompat.getColor(this, R.color.text_primary)
+        val red = ContextCompat.getColor(this, R.color.semantic_error)
+        for (i in 0 until menu.size()) {
+            val item = menu.getItem(i)
+            val color = if (item.itemId == R.id.action_delete) red else normal
+            item.icon = item.icon?.mutate()?.apply { setTintList(ColorStateList.valueOf(color)) }
+            if (item.itemId == R.id.action_delete) {
+                item.title = SpannableString(item.title).apply {
+                    setSpan(ForegroundColorSpan(red), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- rendering
 
     private fun render(rec: RecordingEntity?, player: PlayerState) {
@@ -122,8 +144,7 @@ class DetailsActivity : AppCompatActivity() {
         recording = rec
         val missing = !File(rec.filePath).exists()
 
-        binding.name.text = FileNames.displayName(rec.fileName)
-        binding.dateLine.text = Format.date(rec.startTime)
+        binding.toolbar.title = FileNames.displayName(rec.fileName)
         binding.missingWarning.visibility = if (missing) View.VISIBLE else View.GONE
 
         binding.infoDate.text = Format.date(rec.startTime)
@@ -141,7 +162,6 @@ class DetailsActivity : AppCompatActivity() {
             binding.noteInput.setText(rec.note)
             settingNoteText = false
             binding.noteLayout.helperText = null
-            binding.btnSaveNote.isEnabled = false
         }
 
         val mine = player.recordingId == rec.id
@@ -157,8 +177,8 @@ class DetailsActivity : AppCompatActivity() {
         val playing = mine && player.playing
         binding.btnPlayPause.setText(if (playing) R.string.pause else R.string.play)
         binding.btnPlayPause.setIconResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
-        listOf(binding.btnPlayPause, binding.btnRewind, binding.btnForward, binding.seekBar,
-            binding.btnShare, binding.btnRenameIcon).forEach { it.isEnabled = !missing }
+        listOf(binding.btnPlayPause, binding.btnRewind, binding.btnForward, binding.seekBar)
+            .forEach { it.isEnabled = !missing }
         binding.toolbar.menu.findItem(R.id.action_rename)?.isEnabled = !missing
         binding.toolbar.menu.findItem(R.id.action_share)?.isEnabled = !missing
     }
@@ -191,18 +211,17 @@ class DetailsActivity : AppCompatActivity() {
     private fun onNoteEdited() {
         if (settingNoteText || noteForId < 0) return
         val dirty = currentNote() != savedNote
-        binding.btnSaveNote.isEnabled = dirty
         if (dirty) binding.noteLayout.helperText = null
         autosaveJob?.cancel()
         if (!dirty) return
         val id = noteForId
         autosaveJob = lifecycleScope.launch {
             delay(AUTOSAVE_DELAY_MS)
-            if (id == noteForId) saveNoteNow(manual = false)
+            if (id == noteForId) saveNoteNow()
         }
     }
 
-    private fun saveNoteNow(manual: Boolean) {
+    private fun saveNoteNow() {
         autosaveJob?.cancel()
         val id = noteForId
         if (id < 0) return
@@ -211,13 +230,7 @@ class DetailsActivity : AppCompatActivity() {
             viewModel.saveNote(id, note)
             savedNote = note
         }
-        binding.btnSaveNote.isEnabled = false
         binding.noteLayout.helperText = getString(R.string.note_autosaved)
-        if (manual) {
-            binding.noteInput.clearFocus()
-            hideKeyboard()
-            Toast.makeText(this, R.string.note_saved, Toast.LENGTH_SHORT).show()
-        }
     }
 
     /** Persists any unsaved text immediately (screen closing or switching recording). */

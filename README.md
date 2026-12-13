@@ -59,3 +59,10 @@ Android does not allow recording to continue after a force-stop, when the system
 - Home screen widget: Start/Stop recording without opening the app, live HH:MM:SS timer, Recording / Not Recording status. Uses the same foreground microphone service.
 - Storage unchanged from 1.0.0.
 - Release: `release/1.0.1/BVVR-1.0.1.apk` (signed with the same key as 1.0.0, SHA-1 18:7F:86:19:A8:B5:41:C2:50:6C:BD:66:56:B6:AE:E1:8F:33:BD:1D).
+
+## 1.0.2 (2026-12-13)
+
+- Background playback: audio keeps playing on Home, app switch and screen lock via a mediaPlayback foreground service with MediaSession and notification controls (−10s, Play/Pause, +10s, Close). Pauses when headphones are unplugged.
+- Details page: header shows the recording file name; date line and pencil icon removed; replay_10 / forward_10 icons; Save Note button removed (note autosaves); three-dot menu with icons (Rename, Share, Delete in red); duplicate Share/Delete buttons removed. Recording Information unchanged.
+- New 1x1 "BVVR Quick Record" widget: app-icon sized, Play icon when idle, Pause icon while recording; tap to start, tap again to stop and save. Full-size widget unchanged.
+- Release: `release/1.0.2/BVVR-1.0.2.apk` (same signing key as 1.0.0).

@@ -13,7 +13,7 @@
         android:layout_height="?attr/actionBarSize"
         app:navigationContentDescription="Back"
         app:navigationIcon="@drawable/ic_arrow_back"
-        app:title="@string/recording_details" />
+        app:title="" />
 
     <androidx.core.widget.NestedScrollView
         android:id="@+id/scroll"
@@ -28,43 +28,11 @@
             android:paddingTop="4dp"
             android:paddingBottom="32dp">
 
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/name"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:textAppearance="?attr/textAppearanceHeadlineSmall"
-                    android:textColor="@color/text_primary" />
-
-                <ImageButton
-                    android:id="@+id/btnRenameIcon"
-                    android:layout_width="48dp"
-                    android:layout_height="48dp"
-                    android:layout_marginStart="4dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="@string/rename"
-                    android:src="@drawable/ic_edit"
-                    app:tint="@color/text_primary" />
-            </LinearLayout>
-
-            <TextView
-                android:id="@+id/dateLine"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:textAppearance="@style/TextAppearance.BVVR.Label" />
-
             <TextView
                 android:id="@+id/missingWarning"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="4dp"
                 android:text="@string/file_missing"
                 android:textAppearance="?attr/textAppearanceBodyMedium"
                 android:textColor="@color/semantic_error"
@@ -124,12 +92,16 @@
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnRewind"
                             style="@style/Widget.BVVR.Button.Outlined"
-                            android:layout_width="wrap_content"
+                            android:layout_width="72dp"
                             android:layout_height="wrap_content"
                             android:contentDescription="@string/rewind_10"
-                            android:paddingStart="16dp"
-                            android:paddingEnd="16dp"
-                            android:text="@string/minus_10s" />
+                            android:paddingStart="0dp"
+                            android:paddingEnd="0dp"
+                            app:icon="@drawable/ic_replay_10"
+                            app:iconGravity="textStart"
+                            app:iconPadding="0dp"
+                            app:iconSize="26dp"
+                            app:iconTint="@color/text_primary" />
 
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnPlayPause"
@@ -144,12 +116,16 @@
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnForward"
                             style="@style/Widget.BVVR.Button.Outlined"
-                            android:layout_width="wrap_content"
+                            android:layout_width="72dp"
                             android:layout_height="wrap_content"
                             android:contentDescription="@string/forward_10"
-                            android:paddingStart="16dp"
-                            android:paddingEnd="16dp"
-                            android:text="@string/plus_10s" />
+                            android:paddingStart="0dp"
+                            android:paddingEnd="0dp"
+                            app:icon="@drawable/ic_forward_10"
+                            app:iconGravity="textStart"
+                            app:iconPadding="0dp"
+                            app:iconSize="26dp"
+                            app:iconTint="@color/text_primary" />
                     </LinearLayout>
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
@@ -301,46 +277,6 @@
                     android:inputType="textMultiLine|textCapSentences"
                     android:minLines="3" />
             </com.google.android.material.textfield.TextInputLayout>
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnSaveNote"
-                style="@style/Widget.BVVR.Button.Small"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="end"
-                android:layout_marginTop="8dp"
-                android:enabled="false"
-                android:text="@string/save_note" />
-
-            <!-- Actions -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
-                android:orientation="horizontal">
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnShare"
-                    style="@style/Widget.BVVR.Button.Outlined.Small"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
-                    android:layout_weight="1"
-                    android:text="@string/share"
-                    app:icon="@drawable/ic_share" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnDelete"
-                    style="@style/Widget.BVVR.Button.Outlined.Small"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:layout_weight="1"
-                    android:text="@string/delete"
-                    android:textColor="@color/semantic_error"
-                    app:icon="@drawable/ic_delete"
-                    app:iconTint="@color/semantic_error" />
-            </LinearLayout>
         </LinearLayout>
     </androidx.core.widget.NestedScrollView>
 </LinearLayout>

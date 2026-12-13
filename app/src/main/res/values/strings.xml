@@ -84,4 +84,9 @@
     <string name="widget_description">Start and stop recording from your Home screen</string>
     <string name="widget_not_recording">Not Recording</string>
     <string name="widget_mic_needed">Microphone access needed</string>
+    <string name="widget_icon_label">BVVR Quick Record</string>
+    <string name="widget_icon_description">One-tap recording: tap to start, tap again to stop and save</string>
+    <string name="playback_channel">Playback</string>
+    <string name="playback_channel_desc">Controls for the recording that is playing</string>
+    <string name="close">Close</string>
 </resources>

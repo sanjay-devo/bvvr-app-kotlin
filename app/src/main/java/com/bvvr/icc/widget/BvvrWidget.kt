@@ -26,18 +26,51 @@ class BvvrWidgetProvider : AppWidgetProvider() {
     }
 }
 
+/** 1x1 icon-only widget: Play icon when idle, Pause icon while recording; tap toggles. */
+class BvvrIconWidgetProvider : AppWidgetProvider() {
+    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        BvvrWidget.updateAll(context)
+    }
+}
+
 object BvvrWidget {
+
+    private fun iconIds(context: Context): IntArray =
+        AppWidgetManager.getInstance(context).getAppWidgetIds(ComponentName(context, BvvrIconWidgetProvider::class.java))
 
     fun ids(context: Context): IntArray =
         AppWidgetManager.getInstance(context).getAppWidgetIds(ComponentName(context, BvvrWidgetProvider::class.java))
 
     fun updateAll(context: Context, state: RecorderState = RecorderController.state.value) {
+        val manager = AppWidgetManager.getInstance(context)
         val ids = ids(context)
-        if (ids.isEmpty()) return
-        try {
-            AppWidgetManager.getInstance(context).updateAppWidget(ids, build(context, state))
-        } catch (_: Exception) {
+        if (ids.isNotEmpty()) {
+            try {
+                manager.updateAppWidget(ids, build(context, state))
+            } catch (_: Exception) {
+            }
         }
+        val icons = iconIds(context)
+        if (icons.isNotEmpty()) {
+            try {
+                manager.updateAppWidget(icons, buildIcon(context, state))
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun buildIcon(context: Context, state: RecorderState): RemoteViews {
+        val views = RemoteViews(context.packageName, R.layout.widget_bvvr_icon)
+        views.setImageViewResource(
+            R.id.widgetIcon,
+            if (state.isActive) R.drawable.widget_icon_pause else R.drawable.widget_icon_play,
+        )
+        views.setContentDescription(
+            R.id.widgetIcon,
+            context.getString(if (state.isActive) R.string.stop_recording else R.string.start_recording),
+        )
+        views.setOnClickPendingIntent(R.id.widgetIcon, toggleIntent(context, state))
+        return views
     }
 
     /** Lightweight per-second update of the timer only. */
@@ -76,7 +109,17 @@ object BvvrWidget {
             context.getString(if (hasMic) R.string.start_recording else R.string.perm_mic_allow),
         )
 
-        val action: PendingIntent = if (hasMic || state.isActive) {
+        val action = toggleIntent(context, state)
+        views.setOnClickPendingIntent(R.id.widgetStart, action)
+        views.setOnClickPendingIntent(R.id.widgetStop, action)
+        return views
+    }
+
+    /** Start/stop through RecordingService; opens the app only when the mic permission is missing. */
+    private fun toggleIntent(context: Context, state: RecorderState): PendingIntent {
+        val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        return if (hasMic || state.isActive) {
             // Widget interactions may start a microphone foreground service from the background.
             PendingIntent.getForegroundService(
                 context, REQUEST_TOGGLE,
@@ -91,9 +134,6 @@ object BvvrWidget {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
         }
-        views.setOnClickPendingIntent(R.id.widgetStart, action)
-        views.setOnClickPendingIntent(R.id.widgetStop, action)
-        return views
     }
 
     private const val REQUEST_TOGGLE = 20

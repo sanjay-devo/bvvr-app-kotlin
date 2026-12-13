@@ -17,12 +17,14 @@ data class PlayerState(
     val playing: Boolean = false,
     val positionMs: Int = 0,
     val durationMs: Int = 0,
+    val path: String = "",
 )
 
 /** One app-wide MediaPlayer, so only one recording plays at a time. Main thread only. */
 object AudioPlayer {
     private var player: MediaPlayer? = null
     private var audioManager: AudioManager? = null
+    private var appContext: Context? = null
     private val handler = Handler(Looper.getMainLooper())
     private val _state = MutableStateFlow(PlayerState())
     val state: StateFlow<PlayerState> = _state.asStateFlow()
@@ -52,6 +54,7 @@ object AudioPlayer {
     }
 
     fun init(context: Context) {
+        appContext = context.applicationContext
         audioManager = context.applicationContext.getSystemService(AudioManager::class.java)
     }
 
@@ -109,7 +112,7 @@ object AudioPlayer {
         player = mp
         val start = startMs.coerceIn(0, mp.duration.coerceAtLeast(0))
         if (start > 0) mp.seekTo(start)
-        _state.value = PlayerState(id, false, start, mp.duration)
+        _state.value = PlayerState(id, false, start, mp.duration, path)
         if (autoplay) play()
         return true
     }
@@ -127,7 +130,24 @@ object AudioPlayer {
         _state.value = _state.value.copy(playing = true)
         handler.removeCallbacks(ticker)
         handler.post(ticker)
+        // Keeps playback alive on Home, app switch and screen lock, with media controls.
+        appContext?.let { PlaybackService.ensureRunning(it) }
     }
+
+    /** Seeks the loaded recording (notification / media session controls). */
+    fun seekCurrent(positionMs: Int) {
+        val st = _state.value
+        if (player == null || st.recordingId < 0) return
+        seekTo(st.recordingId, st.path, positionMs.coerceIn(0, st.durationMs.coerceAtLeast(0)))
+    }
+
+    fun skipCurrent(deltaMs: Int) {
+        val st = _state.value
+        if (player == null || st.recordingId < 0) return
+        seekBy(st.recordingId, st.path, deltaMs, st.durationMs)
+    }
+
+    fun hasLoaded(): Boolean = player != null
 
     fun pause() {
         val p = player ?: return

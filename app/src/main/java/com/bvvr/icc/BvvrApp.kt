@@ -3,9 +3,6 @@ package com.bvvr.icc
 import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import androidx.lifecycle.DefaultLifecycleObserver
-import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.ProcessLifecycleOwner
 import com.bvvr.icc.data.AppDatabase
 import com.bvvr.icc.data.RecordingRepository
 import com.bvvr.icc.player.AudioPlayer
@@ -37,13 +34,7 @@ class BvvrApp : Application() {
 
         appScope.launch { repository.recover(processStart) }
         BvvrWidget.updateAll(this) // a fresh process is never recording; clear any stale widget state
-
-        // Pause playback when the whole app leaves the foreground (recording is unaffected).
-        ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
-            override fun onStop(owner: LifecycleOwner) {
-                AudioPlayer.pause()
-            }
-        })
+        // Playback continues in the background through PlaybackService (1.0.2).
     }
 
     private fun createNotificationChannel() {
