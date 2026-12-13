@@ -35,6 +35,9 @@ import com.bvvr.icc.util.Format
 import com.bvvr.icc.util.AppTheme
 import com.bvvr.icc.util.applySystemInsets
 import com.bvvr.icc.widget.BvvrWidget
+import com.bvvr.icc.video.VideoListViewModel
+import com.bvvr.icc.video.VideoPage
+import com.bvvr.icc.video.VideoRecorderController
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -42,6 +45,8 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private val viewModel: RecordingsViewModel by viewModels { RecordingsViewModel.Factory }
+    private val videoViewModel: VideoListViewModel by viewModels { VideoListViewModel.Factory }
+    private lateinit var videoPage: VideoPage
     private val prefs by lazy { getSharedPreferences("bvvr_prefs", MODE_PRIVATE) }
     private var dotAnimator: ObjectAnimator? = null
 
@@ -63,7 +68,13 @@ class MainActivity : AppCompatActivity() {
         binding.root.applySystemInsets()
 
         binding.btnStart.setOnClickListener {
-            if (hasMic()) RecorderController.start(this) else updatePermissionUi()
+            when {
+                // Audio and video recording share the microphone: one at a time.
+                VideoRecorderController.state.value.isActive ->
+                    android.widget.Toast.makeText(this, R.string.err_video_active, android.widget.Toast.LENGTH_SHORT).show()
+                hasMic() -> RecorderController.start(this)
+                else -> updatePermissionUi()
+            }
         }
         binding.btnPauseResume.setOnClickListener {
             when (RecorderController.state.value.status) {
@@ -77,6 +88,7 @@ class MainActivity : AppCompatActivity() {
 
         setupNavigation(savedInstanceState?.getInt(KEY_TAB) ?: TAB_AUDIO)
         setupProfile()
+        videoPage = VideoPage(this, binding.videoPage)
 
         binding.btnMic.setOnClickListener {
             if (isPermanentlyDenied(Manifest.permission.RECORD_AUDIO, KEY_MIC_ASKED)) openAppSettings()
@@ -92,9 +104,12 @@ class MainActivity : AppCompatActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { RecorderController.state.collect { render(it) } }
                 launch { viewModel.recent.collect { renderRecent(it) } }
+                launch { VideoRecorderController.state.collect { videoPage.render(it) } }
+                launch { videoViewModel.recent.collect { videoPage.renderRecent(it) } }
                 launch {
                     while (true) {
                         binding.timer.text = Format.timer(RecorderController.state.value.elapsedMs())
+                        videoPage.tick()
                         delay(250)
                     }
                 }

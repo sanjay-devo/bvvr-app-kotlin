@@ -66,4 +66,17 @@ object Format {
         if (mb < 1024) return String.format(Locale.US, "%.1f MB", mb)
         return String.format(Locale.US, "%.2f GB", mb / 1024.0)
     }
+
+    /** "1920 × 1080 (FHD)"; "—" when unknown. */
+    fun resolution(width: Int, height: Int): String {
+        if (width <= 0 || height <= 0) return "—"
+        val short = minOf(width, height)
+        val label = when {
+            short >= 2160 -> "UHD"
+            short >= 1080 -> "FHD"
+            short >= 720 -> "HD"
+            else -> "SD"
+        }
+        return "$width × $height ($label)"
+    }
 }

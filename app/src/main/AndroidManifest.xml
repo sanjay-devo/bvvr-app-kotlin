@@ -3,16 +3,23 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-feature android:name="android.hardware.microphone" android:required="true" />
+    <!-- Video is optional: devices without a camera can still install BVVR for audio. -->
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
 
     <!-- Only the permissions the implemented features need. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- 1.0.4: video recording in a camera|microphone foreground service -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Audio schedules (auto start / auto stop) -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Merged in by Media3 for streaming; BVVR only plays local files and has no network access. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
 
     <application
         android:name=".BvvrApp"
@@ -55,6 +62,24 @@
             android:exported="false"
             android:parentActivityName=".ui.MainActivity" />
 
+        <activity
+            android:name=".video.CameraActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:parentActivityName=".ui.MainActivity"
+            android:theme="@style/Theme.BVVR.Camera" />
+
+        <activity
+            android:name=".video.VideoRecordingsActivity"
+            android:exported="false"
+            android:parentActivityName=".ui.MainActivity" />
+
+        <activity
+            android:name=".video.VideoDetailsActivity"
+            android:exported="false"
+            android:parentActivityName=".video.VideoRecordingsActivity"
+            android:windowSoftInputMode="adjustResize" />
+
         <receiver
             android:name=".schedule.ScheduleReceiver"
             android:exported="false" />
@@ -75,6 +100,13 @@
             android:name=".recorder.RecordingService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+
+        <!-- Video recording: owns CameraX via its own lifecycle; keeps recording when the task is removed. -->
+        <service
+            android:name=".video.VideoRecordingService"
+            android:exported="false"
+            android:foregroundServiceType="camera|microphone"
+            android:stopWithTask="false" />
 
         <receiver
             android:name=".widget.BvvrWidgetProvider"

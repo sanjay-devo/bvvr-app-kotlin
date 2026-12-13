@@ -5,6 +5,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import com.bvvr.icc.data.AppDatabase
 import com.bvvr.icc.data.RecordingRepository
+import com.bvvr.icc.data.VideoRepository
+import com.bvvr.icc.video.VideoRecordingService
 import com.bvvr.icc.player.AudioPlayer
 import com.bvvr.icc.recorder.RecordingService
 import com.bvvr.icc.schedule.ScheduleManager
@@ -24,6 +26,8 @@ class BvvrApp : Application() {
         private set
     lateinit var repository: RecordingRepository
         private set
+    lateinit var videoRepository: VideoRepository
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -32,10 +36,12 @@ class BvvrApp : Application() {
         val processStart = System.currentTimeMillis()
         database = AppDatabase.create(this)
         repository = RecordingRepository(database.recordingDao())
+        videoRepository = VideoRepository(this, database.videoDao())
         AudioPlayer.init(this)
         createNotificationChannel()
 
         appScope.launch { repository.recover(processStart) }
+        appScope.launch { videoRepository.recover(processStart) }
         ScheduleManager.reschedule(this) // keep auto start / stop armed after restarts
         BvvrWidget.updateAll(this) // a fresh process is never recording; clear any stale widget state
         // Playback continues in the background through PlaybackService (1.0.2).
@@ -51,6 +57,15 @@ class BvvrApp : Application() {
             setShowBadge(false)
         }
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        val video = NotificationChannel(
+            VideoRecordingService.CHANNEL_ID,
+            getString(R.string.video_notif_channel),
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = getString(R.string.video_notif_channel_desc)
+            setShowBadge(false)
+        }
+        getSystemService(NotificationManager::class.java).createNotificationChannel(video)
     }
 
     companion object {

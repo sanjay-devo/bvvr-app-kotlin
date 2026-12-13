@@ -34,9 +34,21 @@
         <item name="textInputStyle">@style/Widget.BVVR.TextInput</item>
     </style>
 
+    <!-- Camera screen: always dark, edge-to-edge -->
+    <style name="Theme.BVVR.Camera" parent="Theme.BVVR">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
     <style name="ShapeAppearance.BVVR.Pill" parent="">
         <item name="cornerFamily">rounded</item>
         <item name="cornerSize">50%</item>
+    </style>
+
+    <style name="ShapeAppearance.BVVR.Thumb" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">10dp</item>
     </style>
 
     <style name="ShapeAppearance.BVVR.Field" parent="">

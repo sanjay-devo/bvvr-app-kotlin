@@ -8,6 +8,7 @@ import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
 import com.bvvr.icc.recorder.RecorderController
+import com.bvvr.icc.video.VideoRecorderController
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -60,7 +61,7 @@ object AudioPlayer {
 
     /** Plays/pauses [id]. Returns false when playback could not start. */
     fun toggle(id: Long, path: String): Boolean {
-        if (RecorderController.state.value.isActive) return false
+        if ((RecorderController.state.value.isActive || VideoRecorderController.state.value.isActive)) return false
         val p = player
         if (p != null && _state.value.recordingId == id) {
             if (p.isPlaying) pause() else play()
@@ -72,7 +73,7 @@ object AudioPlayer {
     fun seekTo(id: Long, path: String, positionMs: Int): Boolean {
         val p = player
         if (p == null || _state.value.recordingId != id) {
-            if (RecorderController.state.value.isActive) return false
+            if ((RecorderController.state.value.isActive || VideoRecorderController.state.value.isActive)) return false
             return load(id, path, positionMs, autoplay = false)
         }
         p.seekTo(positionMs)
@@ -119,7 +120,7 @@ object AudioPlayer {
 
     fun play() {
         val p = player ?: return
-        if (RecorderController.state.value.isActive) return
+        if ((RecorderController.state.value.isActive || VideoRecorderController.state.value.isActive)) return
         audioManager?.requestAudioFocus(focusRequest)
         try {
             p.start()

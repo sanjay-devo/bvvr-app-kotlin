@@ -33,6 +33,7 @@ import com.bvvr.icc.util.FileNames
 import com.bvvr.icc.util.Format
 import com.bvvr.icc.schedule.ScheduleManager
 import com.bvvr.icc.widget.BvvrWidget
+import com.bvvr.icc.video.VideoRecorderController
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -97,7 +98,7 @@ class RecordingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_START -> startRecording()
+            ACTION_START -> startRecording(fromSchedule = intent.getBooleanExtra(EXTRA_FROM_SCHEDULE, false))
             ACTION_PAUSE -> pauseRecording(interrupted = false)
             ACTION_RESUME -> resumeRecording()
             ACTION_STOP -> stopRecording(R.string.saved)
@@ -117,10 +118,18 @@ class RecordingService : Service() {
 
     // ---------------------------------------------------------------- start
 
-    private fun startRecording() {
+    private fun startRecording(fromSchedule: Boolean = false) {
         if (recorder != null) {
             // Already recording: keep the existing session (prevents duplicates).
             enterForeground()
+            return
+        }
+        if (VideoRecorderController.state.value.isActive) {
+            // Audio and video recording are independent but share the microphone: the second one is blocked.
+            enterForeground() // satisfy startForegroundService() before stopping
+            toast(R.string.err_video_active)
+            BvvrWidget.updateAll(this)
+            finishService()
             return
         }
         val hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
@@ -132,7 +141,8 @@ class RecordingService : Service() {
             return
         }
         if (!enterForeground()) {
-            toast(R.string.err_start)
+            // e.g. Android 14+ refused a microphone service started from the background.
+            if (fromSchedule) ScheduleManager.notifyStartAction(this) else toast(R.string.err_start)
             finishService()
             return
         }
@@ -429,6 +439,7 @@ class RecordingService : Service() {
         const val ACTION_RESUME = "com.bvvr.icc.action.RESUME"
         const val ACTION_STOP = "com.bvvr.icc.action.STOP"
         const val ACTION_WIDGET_TOGGLE = "com.bvvr.icc.action.WIDGET_TOGGLE"
+        const val EXTRA_FROM_SCHEDULE = "from_schedule"
         private const val MIN_FREE_TO_START = 10L * 1024 * 1024
         private const val MIN_FREE_WHILE_RECORDING = 3L * 1024 * 1024
     }

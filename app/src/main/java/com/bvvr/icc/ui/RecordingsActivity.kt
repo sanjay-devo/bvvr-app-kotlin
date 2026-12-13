@@ -36,7 +36,7 @@ class RecordingsActivity : AppCompatActivity() {
             onOpen = { DetailsActivity.open(this, it.id) },
             onPlay = { rec ->
                 when {
-                    RecorderController.state.value.isActive ->
+                    RecorderController.state.value.isActive || com.bvvr.icc.video.VideoRecorderController.state.value.isActive ->
                         Toast.makeText(this, R.string.stop_recording_to_play, Toast.LENGTH_SHORT).show()
                     !File(rec.filePath).exists() ->
                         Toast.makeText(this, R.string.file_missing, Toast.LENGTH_SHORT).show()

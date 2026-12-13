@@ -197,7 +197,7 @@ class DetailsActivity : AppCompatActivity() {
 
     private fun showPlaybackError(rec: RecordingEntity) {
         val msg = when {
-            RecorderController.state.value.isActive -> R.string.stop_recording_to_play
+            RecorderController.state.value.isActive || com.bvvr.icc.video.VideoRecorderController.state.value.isActive -> R.string.stop_recording_to_play
             !File(rec.filePath).exists() -> R.string.file_missing
             else -> R.string.playback_failed
         }

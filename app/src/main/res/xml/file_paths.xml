@@ -2,4 +2,6 @@
 <paths>
     <external-files-path name="recordings_external" path="bvvr/recording/" />
     <files-path name="recordings_internal" path="bvvr/recording/" />
+    <!-- 1.0.4: videos (internal app storage, shared only via Share) -->
+    <files-path name="videos" path="videos/" />
 </paths>
