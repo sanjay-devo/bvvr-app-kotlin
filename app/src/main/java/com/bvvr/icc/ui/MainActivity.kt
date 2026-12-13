@@ -11,6 +11,9 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.View
+import android.transition.AutoTransition
+import android.transition.TransitionManager
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -29,6 +32,7 @@ import com.bvvr.icc.recorder.RecorderController
 import com.bvvr.icc.recorder.RecorderState
 import com.bvvr.icc.util.FileNames
 import com.bvvr.icc.util.Format
+import com.bvvr.icc.util.AppTheme
 import com.bvvr.icc.util.applySystemInsets
 import com.bvvr.icc.widget.BvvrWidget
 import kotlinx.coroutines.delay
@@ -71,6 +75,9 @@ class MainActivity : AppCompatActivity() {
         binding.btnStop.setOnClickListener { RecorderController.stop(this) }
         binding.btnViewAll.setOnClickListener { startActivity(Intent(this, RecordingsActivity::class.java)) }
 
+        setupNavigation(savedInstanceState?.getInt(KEY_TAB) ?: TAB_AUDIO)
+        setupProfile()
+
         binding.btnMic.setOnClickListener {
             if (isPermanentlyDenied(Manifest.permission.RECORD_AUDIO, KEY_MIC_ASKED)) openAppSettings()
             else micPermission.launch(Manifest.permission.RECORD_AUDIO)
@@ -93,6 +100,65 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(KEY_TAB, currentTab)
+    }
+
+    // ---------------------------------------------------------------- bottom navigation
+
+    private var currentTab = TAB_AUDIO
+
+    private val backToAudio = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() = selectTab(TAB_AUDIO, animate = true)
+    }
+
+    private fun setupNavigation(initial: Int) {
+        binding.navAudio.setOnClickListener { selectTab(TAB_AUDIO, animate = true) }
+        binding.navVideo.setOnClickListener { selectTab(TAB_VIDEO, animate = true) }
+        binding.navProfile.setOnClickListener { selectTab(TAB_PROFILE, animate = true) }
+        onBackPressedDispatcher.addCallback(this, backToAudio)
+        selectTab(initial, animate = false)
+    }
+
+    private fun selectTab(tab: Int, animate: Boolean) {
+        currentTab = tab
+        if (animate) {
+            TransitionManager.beginDelayedTransition(binding.bottomNav, AutoTransition().setDuration(200))
+        }
+        binding.audioPage.visibility = if (tab == TAB_AUDIO) View.VISIBLE else View.GONE
+        binding.videoPage.root.visibility = if (tab == TAB_VIDEO) View.VISIBLE else View.GONE
+        binding.profilePage.root.visibility = if (tab == TAB_PROFILE) View.VISIBLE else View.GONE
+
+        val selectedFg = ContextCompat.getColor(this, R.color.bg)
+        val normalFg = ContextCompat.getColor(this, R.color.text_primary)
+        listOf(
+            Triple(TAB_AUDIO, binding.navAudioPill, binding.navAudioIcon) to binding.navAudioLabel,
+            Triple(TAB_VIDEO, binding.navVideoPill, binding.navVideoIcon) to binding.navVideoLabel,
+            Triple(TAB_PROFILE, binding.navProfilePill, binding.navProfileIcon) to binding.navProfileLabel,
+        ).forEach { (t, label) ->
+            val (id, pill, icon) = t
+            val on = id == tab
+            pill.setBackgroundResource(if (on) R.drawable.nav_pill_selected else 0)
+            icon.imageTintList = ColorStateList.valueOf(if (on) selectedFg else normalFg)
+            label.visibility = if (on) View.VISIBLE else View.GONE
+            pill.isSelected = on
+        }
+        binding.navAudio.isSelected = tab == TAB_AUDIO
+        binding.navVideo.isSelected = tab == TAB_VIDEO
+        binding.navProfile.isSelected = tab == TAB_PROFILE
+        backToAudio.isEnabled = tab != TAB_AUDIO
+    }
+
+    private fun setupProfile() {
+        val p = binding.profilePage
+        p.rowAudioSettings.setOnClickListener { startActivity(Intent(this, AudioSettingsActivity::class.java)) }
+        p.rowVideoSettings.setOnClickListener { startActivity(Intent(this, VideoSettingsActivity::class.java)) }
+        p.switchDark.isChecked = AppTheme.isDark(this)
+        p.switchDark.setOnCheckedChangeListener { _, dark -> AppTheme.set(this, dark) }
+        p.rowDarkTheme.setOnClickListener { p.switchDark.toggle() }
     }
 
     override fun onResume() {
@@ -219,5 +285,9 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val KEY_MIC_ASKED = "mic_asked"
         private const val KEY_NOTIF_ASKED = "notif_asked"
+        private const val KEY_TAB = "tab"
+        private const val TAB_AUDIO = 0
+        private const val TAB_VIDEO = 1
+        private const val TAB_PROFILE = 2
     }
 }

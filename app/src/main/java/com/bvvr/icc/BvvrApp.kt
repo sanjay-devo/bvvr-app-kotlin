@@ -7,6 +7,8 @@ import com.bvvr.icc.data.AppDatabase
 import com.bvvr.icc.data.RecordingRepository
 import com.bvvr.icc.player.AudioPlayer
 import com.bvvr.icc.recorder.RecordingService
+import com.bvvr.icc.schedule.ScheduleManager
+import com.bvvr.icc.util.AppTheme
 import com.bvvr.icc.widget.BvvrWidget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +28,7 @@ class BvvrApp : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        AppTheme.apply(this) // manual Light/Dark, default Light
         val processStart = System.currentTimeMillis()
         database = AppDatabase.create(this)
         repository = RecordingRepository(database.recordingDao())
@@ -33,6 +36,7 @@ class BvvrApp : Application() {
         createNotificationChannel()
 
         appScope.launch { repository.recover(processStart) }
+        ScheduleManager.reschedule(this) // keep auto start / stop armed after restarts
         BvvrWidget.updateAll(this) // a fresh process is never recording; clear any stale widget state
         // Playback continues in the background through PlaybackService (1.0.2).
     }

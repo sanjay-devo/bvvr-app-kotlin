@@ -66,3 +66,14 @@ Android does not allow recording to continue after a force-stop, when the system
 - Details page: header shows the recording file name; date line and pencil icon removed; replay_10 / forward_10 icons; Save Note button removed (note autosaves); three-dot menu with icons (Rename, Share, Delete in red); duplicate Share/Delete buttons removed. Recording Information unchanged.
 - New 1x1 "BVVR Quick Record" widget: app-icon sized, Play icon when idle, Pause icon while recording; tap to start, tap again to stop and save. Full-size widget unchanged.
 - Release: `release/1.0.2/BVVR-1.0.2.apk` (same signing key as 1.0.0).
+
+## 1.0.3 (2026-12-13)
+
+- Floating bottom navigation (Audio, Video, Profile): rounded white container with nothing drawn beneath it; selected tab shows a filled pill with its label, others show the icon only.
+- Audio tab: the existing recorder, unchanged.
+- Video tab and Video Settings: Coming Soon (no video recording).
+- Profile: Audio Settings, Video Settings, and an Appearance card with a Dark theme switch. Default Light, manual only, saved locally, applied immediately to every screen.
+- Audio Settings: Auto start and Auto stop, each with its own switch and time picker; Repeat on All days / Weekdays / Custom with Mon–Sun day chips; shows the next scheduled run; saved locally and re-armed after reboot, app update and time-zone change.
+- Auto start never records silently: recording always shows its notification. When Android does not allow the microphone to start in the background (Android 11+ while the app is not open), BVVR posts a "Scheduled recording" notification with a Start Recording button instead.
+- New permissions: SCHEDULE_EXACT_ALARM (on-time schedules; Android 14+ asks via "Alarms & reminders") and RECEIVE_BOOT_COMPLETED (re-arm after reboot).
+- Release: `release/1.0.3/BVVR-1.0.3.apk` (same signing key as 1.0.0).

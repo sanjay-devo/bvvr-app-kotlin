@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Space kept free at the bottom of each tab so content scrolls clear of the floating nav. -->
+    <dimen name="nav_clearance">100dp</dimen>
+</resources>

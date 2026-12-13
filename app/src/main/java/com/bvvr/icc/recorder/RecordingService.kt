@@ -31,6 +31,7 @@ import com.bvvr.icc.player.AudioPlayer
 import com.bvvr.icc.ui.MainActivity
 import com.bvvr.icc.util.FileNames
 import com.bvvr.icc.util.Format
+import com.bvvr.icc.schedule.ScheduleManager
 import com.bvvr.icc.widget.BvvrWidget
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -68,6 +69,7 @@ class RecordingService : Service() {
 
     private fun publish(state: RecorderState) {
         RecorderController.update(state)
+        if (state.isActive) ScheduleManager.cancelStartNotification(this) // the scheduled-start prompt is done
         BvvrWidget.updateAll(this, state)
         handler.removeCallbacks(widgetTicker)
         if (state.status == RecStatus.RECORDING && BvvrWidget.ids(this).isNotEmpty()) {
