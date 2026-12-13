@@ -77,6 +77,14 @@ object AudioPlayer {
         return true
     }
 
+    /** Moves the position by [deltaMs] (e.g. ±10 s), clamped to the recording. */
+    fun seekBy(id: Long, path: String, deltaMs: Int, fallbackDurationMs: Int): Boolean {
+        val current = if (_state.value.recordingId == id && player != null) _state.value.positionMs else 0
+        val duration = if (_state.value.recordingId == id && player != null) _state.value.durationMs else fallbackDurationMs
+        val target = (current + deltaMs).coerceIn(0, duration.coerceAtLeast(0))
+        return seekTo(id, path, target)
+    }
+
     private fun load(id: Long, path: String, startMs: Int, autoplay: Boolean): Boolean {
         release()
         val mp = MediaPlayer()

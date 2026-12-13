@@ -2,7 +2,10 @@ package com.bvvr.icc.ui
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Rect
 import android.os.Bundle
+import android.view.GestureDetector
+import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.SeekBar
@@ -10,6 +13,7 @@ import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.Lifecycle
@@ -27,9 +31,12 @@ import com.bvvr.icc.util.FileNames
 import com.bvvr.icc.util.Format
 import com.bvvr.icc.util.applySystemInsets
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import java.io.File
+import kotlin.math.abs
 
 class DetailsActivity : AppCompatActivity() {
 
@@ -37,8 +44,15 @@ class DetailsActivity : AppCompatActivity() {
     private val viewModel: DetailsViewModel by viewModels { DetailsViewModel.Factory }
     private var recording: RecordingEntity? = null
     private var userSeeking = false
-    private var savedNote: String? = null
     private var deleting = false
+
+    // Note state: which recording the field shows, and the last text persisted for it.
+    private var noteForId: Long = -1
+    private var savedNote: String = ""
+    private var settingNoteText = false
+    private var autosaveJob: Job? = null
+
+    private lateinit var swipeDetector: GestureDetector
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -46,9 +60,23 @@ class DetailsActivity : AppCompatActivity() {
         binding = ActivityDetailsBinding.inflate(layoutInflater)
         setContentView(binding.root)
         binding.root.applySystemInsets()
+
         binding.toolbar.setNavigationOnClickListener { onBackPressedDispatcher.onBackPressed() }
+        binding.toolbar.inflateMenu(R.menu.menu_details)
+        binding.toolbar.overflowIcon?.setTint(ContextCompat.getColor(this, R.color.text_primary))
+        binding.toolbar.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                R.id.action_rename -> showRenameDialog()
+                R.id.action_share -> share()
+                R.id.action_delete -> confirmDelete()
+                else -> return@setOnMenuItemClickListener false
+            }
+            true
+        }
 
         binding.btnPlayPause.setOnClickListener { togglePlayback() }
+        binding.btnRewind.setOnClickListener { skip(-SKIP_MS) }
+        binding.btnForward.setOnClickListener { skip(SKIP_MS) }
         binding.seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
                 if (fromUser) binding.currentTime.text = Format.clock(progress.toLong())
@@ -61,15 +89,13 @@ class DetailsActivity : AppCompatActivity() {
             }
         })
 
-        binding.noteInput.doAfterTextChanged {
-            binding.btnSaveNote.visibility =
-                if (savedNote != null && it?.toString() != savedNote) View.VISIBLE else View.GONE
-        }
-        binding.btnSaveNote.setOnClickListener { saveNote() }
-        binding.btnEditNote.setOnClickListener { focusNote() }
-        binding.btnRename.setOnClickListener { showRenameDialog() }
+        binding.noteInput.doAfterTextChanged { onNoteEdited() }
+        binding.btnSaveNote.setOnClickListener { saveNoteNow(manual = true) }
+        binding.btnRenameIcon.setOnClickListener { showRenameDialog() }
         binding.btnShare.setOnClickListener { share() }
         binding.btnDelete.setOnClickListener { confirmDelete() }
+
+        setupSwipe()
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -79,12 +105,20 @@ class DetailsActivity : AppCompatActivity() {
         }
     }
 
+    override fun onStop() {
+        flushNote() // never lose a typed note
+        super.onStop()
+    }
+
+    // ---------------------------------------------------------------- rendering
+
     private fun render(rec: RecordingEntity?, player: PlayerState) {
         if (rec == null) {
-            // Deleted (or never existed): leave the screen once loading has happened.
+            // The recording was deleted elsewhere: leave once it had loaded.
             if (recording != null && !deleting) finish()
             return
         }
+        if (rec.id != viewModel.id) return // stale emission while switching recordings
         recording = rec
         val missing = !File(rec.filePath).exists()
 
@@ -99,10 +133,15 @@ class DetailsActivity : AppCompatActivity() {
         binding.infoSize.text = Format.fileSize(rec.fileSize)
         binding.infoFormat.text = getString(R.string.audio_format)
 
-        // Note: initialise once, then only after a save, so typing is never overwritten.
-        if (savedNote == null || (savedNote == binding.noteInput.text?.toString() && rec.note != savedNote)) {
+        // Load the note only when a different recording is shown, so typing is never overwritten.
+        if (noteForId != rec.id) {
+            noteForId = rec.id
             savedNote = rec.note
+            settingNoteText = true
             binding.noteInput.setText(rec.note)
+            settingNoteText = false
+            binding.noteLayout.helperText = null
+            binding.btnSaveNote.isEnabled = false
         }
 
         val mine = player.recordingId == rec.id
@@ -118,15 +157,22 @@ class DetailsActivity : AppCompatActivity() {
         val playing = mine && player.playing
         binding.btnPlayPause.setText(if (playing) R.string.pause else R.string.play)
         binding.btnPlayPause.setIconResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
-        binding.btnPlayPause.isEnabled = !missing
-        binding.seekBar.isEnabled = !missing
-        binding.btnShare.isEnabled = !missing
-        binding.btnRename.isEnabled = !missing
+        listOf(binding.btnPlayPause, binding.btnRewind, binding.btnForward, binding.seekBar,
+            binding.btnShare, binding.btnRenameIcon).forEach { it.isEnabled = !missing }
+        binding.toolbar.menu.findItem(R.id.action_rename)?.isEnabled = !missing
+        binding.toolbar.menu.findItem(R.id.action_share)?.isEnabled = !missing
     }
+
+    // ---------------------------------------------------------------- playback
 
     private fun togglePlayback() {
         val rec = recording ?: return
         if (!AudioPlayer.toggle(rec.id, rec.filePath)) showPlaybackError(rec)
+    }
+
+    private fun skip(deltaMs: Int) {
+        val rec = recording ?: return
+        if (!AudioPlayer.seekBy(rec.id, rec.filePath, deltaMs, rec.durationMs.toInt())) showPlaybackError(rec)
     }
 
     private fun showPlaybackError(rec: RecordingEntity) {
@@ -138,28 +184,128 @@ class DetailsActivity : AppCompatActivity() {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
     }
 
-    private fun focusNote() {
-        binding.noteInput.requestFocus()
-        binding.noteInput.setSelection(binding.noteInput.text?.length ?: 0)
-        getSystemService(InputMethodManager::class.java)
-            .showSoftInput(binding.noteInput, InputMethodManager.SHOW_IMPLICIT)
-        binding.scroll.post { binding.scroll.smoothScrollTo(0, binding.noteLayout.top) }
-    }
+    // ---------------------------------------------------------------- note (auto-save)
 
-    private fun saveNote() {
-        val note = binding.noteInput.text?.toString().orEmpty()
-        lifecycleScope.launch {
-            viewModel.saveNote(note)
-            savedNote = note
-            binding.btnSaveNote.visibility = View.GONE
-            binding.noteInput.clearFocus()
-            getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(binding.noteInput.windowToken, 0)
-            Toast.makeText(this@DetailsActivity, R.string.note_saved, Toast.LENGTH_SHORT).show()
+    private fun currentNote() = binding.noteInput.text?.toString().orEmpty()
+
+    private fun onNoteEdited() {
+        if (settingNoteText || noteForId < 0) return
+        val dirty = currentNote() != savedNote
+        binding.btnSaveNote.isEnabled = dirty
+        if (dirty) binding.noteLayout.helperText = null
+        autosaveJob?.cancel()
+        if (!dirty) return
+        val id = noteForId
+        autosaveJob = lifecycleScope.launch {
+            delay(AUTOSAVE_DELAY_MS)
+            if (id == noteForId) saveNoteNow(manual = false)
         }
     }
 
+    private fun saveNoteNow(manual: Boolean) {
+        autosaveJob?.cancel()
+        val id = noteForId
+        if (id < 0) return
+        val note = currentNote()
+        if (note != savedNote) {
+            viewModel.saveNote(id, note)
+            savedNote = note
+        }
+        binding.btnSaveNote.isEnabled = false
+        binding.noteLayout.helperText = getString(R.string.note_autosaved)
+        if (manual) {
+            binding.noteInput.clearFocus()
+            hideKeyboard()
+            Toast.makeText(this, R.string.note_saved, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** Persists any unsaved text immediately (screen closing or switching recording). */
+    private fun flushNote() {
+        autosaveJob?.cancel()
+        if (noteForId >= 0 && currentNote() != savedNote) {
+            viewModel.saveNote(noteForId, currentNote())
+            savedNote = currentNote()
+        }
+    }
+
+    private fun hideKeyboard() {
+        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(binding.noteInput.windowToken, 0)
+    }
+
+    // ---------------------------------------------------------------- swipe navigation
+
+    private fun setupSwipe() {
+        val minDistance = 80 * resources.displayMetrics.density
+        val minVelocity = 600 * resources.displayMetrics.density
+        swipeDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent) = false
+            override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
+                val start = e1 ?: return false
+                val dx = e2.x - start.x
+                val dy = e2.y - start.y
+                if (abs(dx) < minDistance || abs(dx) < abs(dy) * 1.5f || abs(velocityX) < minVelocity) return false
+                // Swipe left = next recording, swipe right = previous recording.
+                navigate(if (dx < 0) 1 else -1)
+                return true
+            }
+        })
+    }
+
+    private var swipeBlocked = false
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            // Never treat a drag on the progress bar as a page swipe.
+            val r = Rect()
+            swipeBlocked = binding.seekBar.getGlobalVisibleRect(r) && r.contains(ev.rawX.toInt(), ev.rawY.toInt())
+        }
+        if (!swipeBlocked && ::swipeDetector.isInitialized && swipeDetector.onTouchEvent(ev)) {
+            val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
+            super.dispatchTouchEvent(cancel)
+            cancel.recycle()
+            return true
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    private fun navigate(direction: Int) {
+        if (!viewModel.hasNeighbour(direction)) {
+            Toast.makeText(
+                this, if (direction > 0) R.string.no_older_recording else R.string.no_newer_recording, Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+        val leaving = recording
+        flushNote()
+        leaving?.let { AudioPlayer.releaseIf(it.id) }
+        userSeeking = false
+        hideKeyboard()
+        binding.noteInput.clearFocus()
+
+        val content = binding.scroll
+        val width = content.width.toFloat().coerceAtLeast(1f)
+        val out = if (direction > 0) -width * 0.25f else width * 0.25f
+        content.animate().translationX(out).alpha(0f).setDuration(120).withEndAction {
+            if (!viewModel.move(direction)) {
+                content.translationX = 0f
+                content.alpha = 1f
+                return@withEndAction
+            }
+            content.scrollTo(0, 0)
+            content.translationX = -out
+            content.animate().translationX(0f).alpha(1f).setDuration(160).start()
+        }.start()
+    }
+
+    // ---------------------------------------------------------------- actions
+
     private fun showRenameDialog() {
         val rec = recording ?: return
+        if (!File(rec.filePath).exists()) {
+            Toast.makeText(this, R.string.file_missing, Toast.LENGTH_SHORT).show()
+            return
+        }
         val dialogBinding = DialogRenameBinding.inflate(layoutInflater)
         dialogBinding.nameInput.setText(FileNames.displayName(rec.fileName))
         dialogBinding.nameInput.selectAll()
@@ -212,6 +358,8 @@ class DetailsActivity : AppCompatActivity() {
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.delete) { _, _ ->
                 deleting = true
+                autosaveJob?.cancel()
+                noteForId = -1 // nothing left to save for a deleted recording
                 AudioPlayer.releaseIf(rec.id)
                 lifecycleScope.launch {
                     if (viewModel.delete()) {
@@ -219,6 +367,7 @@ class DetailsActivity : AppCompatActivity() {
                         finish()
                     } else {
                         deleting = false
+                        noteForId = rec.id
                         Toast.makeText(this@DetailsActivity, "Could not delete the recording.", Toast.LENGTH_SHORT).show()
                     }
                 }
@@ -228,6 +377,8 @@ class DetailsActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_ID = "recording_id"
+        private const val SKIP_MS = 10_000
+        private const val AUTOSAVE_DELAY_MS = 600L
 
         fun open(context: Context, id: Long) {
             context.startActivity(Intent(context, DetailsActivity::class.java).putExtra(EXTRA_ID, id))

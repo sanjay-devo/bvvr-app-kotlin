@@ -52,3 +52,10 @@ The signing keystore and its passwords are never committed.
 
 ## Notes
 Android does not allow recording to continue after a force-stop, when the system kills the app, or when the microphone is blocked by the OS privacy toggle.
+
+## 1.0.1 (2026-12-13)
+
+- Details page: note auto-saves while typing (Save Note kept), pencil icon to rename, three-dot menu (Rename, Share, Delete with confirmation), −10s / +10s buttons, swipe left/right for next/previous recording.
+- Home screen widget: Start/Stop recording without opening the app, live HH:MM:SS timer, Recording / Not Recording status. Uses the same foreground microphone service.
+- Storage unchanged from 1.0.0.
+- Release: `release/1.0.1/BVVR-1.0.1.apk` (signed with the same key as 1.0.0, SHA-1 18:7F:86:19:A8:B5:41:C2:50:6C:BD:66:56:B6:AE:E1:8F:33:BD:1D).

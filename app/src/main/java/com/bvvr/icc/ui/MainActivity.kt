@@ -30,6 +30,7 @@ import com.bvvr.icc.recorder.RecorderState
 import com.bvvr.icc.util.FileNames
 import com.bvvr.icc.util.Format
 import com.bvvr.icc.util.applySystemInsets
+import com.bvvr.icc.widget.BvvrWidget
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -98,6 +99,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         // Re-check every time the app returns to the foreground (e.g. back from Settings).
         updatePermissionUi()
+        BvvrWidget.updateAll(this) // reflect permission changes on the widget
     }
 
     // ---------------------------------------------------------------- permissions

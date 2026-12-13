@@ -10,6 +10,7 @@ import com.bvvr.icc.data.AppDatabase
 import com.bvvr.icc.data.RecordingRepository
 import com.bvvr.icc.player.AudioPlayer
 import com.bvvr.icc.recorder.RecordingService
+import com.bvvr.icc.widget.BvvrWidget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,6 +36,7 @@ class BvvrApp : Application() {
         createNotificationChannel()
 
         appScope.launch { repository.recover(processStart) }
+        BvvrWidget.updateAll(this) // a fresh process is never recording; clear any stale widget state
 
         // Pause playback when the whole app leaves the foreground (recording is unaffected).
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {

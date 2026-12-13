@@ -31,6 +31,7 @@ import com.bvvr.icc.player.AudioPlayer
 import com.bvvr.icc.ui.MainActivity
 import com.bvvr.icc.util.FileNames
 import com.bvvr.icc.util.Format
+import com.bvvr.icc.widget.BvvrWidget
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -54,6 +55,25 @@ class RecordingService : Service() {
     private var focusRequest: AudioFocusRequest? = null
     private var recordingCallback: AudioManager.AudioRecordingCallback? = null
     private var modeListener: Any? = null
+
+    /** Live HH:MM:SS on the Home screen widget while recording. */
+    private val widgetTicker = object : Runnable {
+        override fun run() {
+            val state = RecorderController.state.value
+            if (recorder == null || state.status != RecStatus.RECORDING) return
+            BvvrWidget.updateTimer(this@RecordingService, state.elapsedMs())
+            handler.postDelayed(this, 1000)
+        }
+    }
+
+    private fun publish(state: RecorderState) {
+        RecorderController.update(state)
+        BvvrWidget.updateAll(this, state)
+        handler.removeCallbacks(widgetTicker)
+        if (state.status == RecStatus.RECORDING && BvvrWidget.ids(this).isNotEmpty()) {
+            handler.postDelayed(widgetTicker, 1000)
+        }
+    }
 
     private val storageCheck = object : Runnable {
         override fun run() {
@@ -79,6 +99,15 @@ class RecordingService : Service() {
             ACTION_PAUSE -> pauseRecording(interrupted = false)
             ACTION_RESUME -> resumeRecording()
             ACTION_STOP -> stopRecording(R.string.saved)
+            ACTION_WIDGET_TOGGLE -> {
+                // Started with startForegroundService from the widget: enter the foreground first.
+                if (recorder != null) {
+                    enterForeground()
+                    stopRecording(R.string.saved)
+                } else {
+                    startRecording()
+                }
+            }
             else -> if (recorder == null) stopSelf()
         }
         return START_NOT_STICKY
@@ -96,7 +125,8 @@ class RecordingService : Service() {
             PackageManager.PERMISSION_GRANTED
         if (!hasMic) {
             toast(R.string.err_mic_permission)
-            stopSelf()
+            BvvrWidget.updateAll(this)
+            finishService()
             return
         }
         if (!enterForeground()) {
@@ -156,7 +186,7 @@ class RecordingService : Service() {
             }
         }
 
-        RecorderController.update(RecorderState(RecStatus.RECORDING, 0, SystemClock.elapsedRealtime()))
+        publish(RecorderState(RecStatus.RECORDING, 0, SystemClock.elapsedRealtime()))
         updateNotification()
         registerInterruptionHandling()
         handler.postDelayed(storageCheck, 2000)
@@ -173,7 +203,7 @@ class RecordingService : Service() {
         } catch (e: IllegalStateException) {
             return
         }
-        RecorderController.update(
+        publish(
             state.copy(status = RecStatus.PAUSED, accumulatedMs = state.elapsedMs(), interrupted = interrupted)
         )
         updateNotification()
@@ -188,7 +218,7 @@ class RecordingService : Service() {
         } catch (e: IllegalStateException) {
             return
         }
-        RecorderController.update(
+        publish(
             state.copy(status = RecStatus.RECORDING, resumedAt = SystemClock.elapsedRealtime(), interrupted = false)
         )
         updateNotification()
@@ -222,7 +252,7 @@ class RecordingService : Service() {
         currentFile = null
         draft = null
         insertedId = null
-        RecorderController.update(RecorderState())
+        publish(RecorderState())
 
         if (file != null && entity != null && idDeferred != null) {
             app.appScope.launch {
@@ -396,6 +426,7 @@ class RecordingService : Service() {
         const val ACTION_PAUSE = "com.bvvr.icc.action.PAUSE"
         const val ACTION_RESUME = "com.bvvr.icc.action.RESUME"
         const val ACTION_STOP = "com.bvvr.icc.action.STOP"
+        const val ACTION_WIDGET_TOGGLE = "com.bvvr.icc.action.WIDGET_TOGGLE"
         private const val MIN_FREE_TO_START = 10L * 1024 * 1024
         private const val MIN_FREE_WHILE_RECORDING = 3L * 1024 * 1024
     }

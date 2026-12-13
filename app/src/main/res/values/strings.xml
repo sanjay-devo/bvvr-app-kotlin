@@ -72,4 +72,16 @@
     <string name="err_recording">A recording error occurred. What was recorded has been saved.</string>
     <string name="err_not_saved">The recording could not be saved.</string>
     <string name="err_mic_permission">Microphone permission is required to record.</string>
+
+    <string name="minus_10s">−10s</string>
+    <string name="plus_10s">+10s</string>
+    <string name="rewind_10">Rewind 10 seconds</string>
+    <string name="forward_10">Forward 10 seconds</string>
+    <string name="note_autosaved">Saved automatically</string>
+    <string name="no_newer_recording">This is the newest recording</string>
+    <string name="no_older_recording">This is the oldest recording</string>
+
+    <string name="widget_description">Start and stop recording from your Home screen</string>
+    <string name="widget_not_recording">Not Recording</string>
+    <string name="widget_mic_needed">Microphone access needed</string>
 </resources>
