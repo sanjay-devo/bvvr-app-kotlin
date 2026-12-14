@@ -445,14 +445,7 @@
                             android:textColor="@color/text_primary"
                             android:textSize="16sp" />
 
-                        <TextView
-                            android:id="@+id/textZeroNotifHint"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:text="@string/zero_notifications_summary"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="13sp" />
+                        
                     </LinearLayout>
 
                     <ImageView
@@ -504,14 +497,7 @@
                             android:textColor="@color/text_primary"
                             android:textSize="16sp" />
 
-                        <TextView
-                            android:id="@+id/textOverlayPermission"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:text="@string/overlay_permission_off"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="13sp" />
+                        
                     </LinearLayout>
 
                     <ImageView
