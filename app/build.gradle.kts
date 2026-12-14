@@ -6,15 +6,41 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
-// Release signing is read from keystore.properties (never committed) or environment variables.
+// Release signing: environment variables first (CI), then keystore.properties (local, never committed).
+//   BVVR_KEYSTORE_FILE / BVVR_KEYSTORE_PASSWORD / BVVR_KEY_ALIAS / BVVR_KEY_PASSWORD
 val keystoreProps = Properties().apply {
     val f = rootProject.file("keystore.properties")
     if (f.exists()) f.inputStream().use { load(it) }
 }
 
-fun signingValue(propKey: String, envKey: String): String? =
-    keystoreProps.getProperty(propKey)?.takeIf { it.isNotBlank() }
-        ?: System.getenv(envKey)?.takeIf { it.isNotBlank() }
+fun signingValue(envKey: String, propKey: String): String? =
+    System.getenv(envKey)?.takeIf { it.isNotBlank() }
+        ?: keystoreProps.getProperty(propKey)?.takeIf { it.isNotBlank() }
+
+val releaseStoreFile = signingValue("BVVR_KEYSTORE_FILE", "storeFile")
+val releaseStorePassword = signingValue("BVVR_KEYSTORE_PASSWORD", "storePassword")
+val releaseKeyAlias = signingValue("BVVR_KEY_ALIAS", "keyAlias")
+val releaseKeyPassword = signingValue("BVVR_KEY_PASSWORD", "keyPassword")
+
+// A release build must never come out unsigned or debug-signed: fail early with a clear message.
+val releaseRequested = gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
+if (releaseRequested) {
+    val missing = listOf(
+        "BVVR_KEYSTORE_FILE" to releaseStoreFile,
+        "BVVR_KEYSTORE_PASSWORD" to releaseStorePassword,
+        "BVVR_KEY_ALIAS" to releaseKeyAlias,
+        "BVVR_KEY_PASSWORD" to releaseKeyPassword,
+    ).filter { it.second == null }.map { it.first }
+    if (missing.isNotEmpty()) {
+        throw GradleException(
+            "Release signing is not configured. Missing: ${missing.joinToString()} " +
+                "(set these environment variables or provide keystore.properties)."
+        )
+    }
+    if (!rootProject.file(releaseStoreFile!!).isFile) {
+        throw GradleException("Release keystore not found at BVVR_KEYSTORE_FILE.")
+    }
+}
 
 android {
     namespace = "com.bvvr.icc"
@@ -30,12 +56,11 @@ android {
 
     signingConfigs {
         create("release") {
-            val storePath = signingValue("storeFile", "BVVR_KEYSTORE_FILE")
-            if (storePath != null) {
-                storeFile = rootProject.file(storePath)
-                storePassword = signingValue("storePassword", "BVVR_KEYSTORE_PASSWORD")
-                keyAlias = signingValue("keyAlias", "BVVR_KEY_ALIAS") ?: "bvvr"
-                keyPassword = signingValue("keyPassword", "BVVR_KEY_PASSWORD")
+            if (releaseStoreFile != null) {
+                storeFile = rootProject.file(releaseStoreFile)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
             }
         }
     }
@@ -45,8 +70,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            val rel = signingConfigs.getByName("release")
-            if (rel.storeFile != null) signingConfig = rel
+            if (releaseStoreFile != null) signingConfig = signingConfigs.getByName("release")
         }
     }
 
@@ -71,6 +95,12 @@ android {
         abortOnError = false
         checkReleaseBuilds = false
     }
+}
+
+// Robolectric SDK 35/36 android-all jars need a Java 21 test JVM; the build itself stays on JDK 17.
+tasks.withType<Test>().configureEach {
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+    maxHeapSize = "2g"
 }
 
 ksp {

@@ -444,8 +444,6 @@
                             android:text="@string/zero_notifications_title"
                             android:textColor="@color/text_primary"
                             android:textSize="16sp" />
-
-                        
                     </LinearLayout>
 
                     <ImageView
@@ -496,8 +494,6 @@
                             android:text="@string/overlay_permission_title"
                             android:textColor="@color/text_primary"
                             android:textSize="16sp" />
-
-                        
                     </LinearLayout>
 
                     <ImageView
