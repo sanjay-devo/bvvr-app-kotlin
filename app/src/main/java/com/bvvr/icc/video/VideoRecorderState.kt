@@ -5,7 +5,6 @@ import android.content.Intent
 import android.os.SystemClock
 import androidx.camera.video.Quality
 import androidx.core.content.ContextCompat
-import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,6 +17,12 @@ data class VideoRecorderState(
     val startedAt: Long = 0,
     val front: Boolean = false,
     val quality: VideoQuality = VideoQuality.FHD,
+    /** 1.0.5: aspect ratio of the bound camera / recording. */
+    val aspect: VideoAspect = VideoAspect.RATIO_16_9,
+    /** 1.0.5: whether the active camera has a flash unit (torch control shown only then). */
+    val hasFlash: Boolean = false,
+    /** 1.0.5: torch currently on. */
+    val torch: Boolean = false,
 ) {
     val isActive: Boolean get() = status != VideoStatus.IDLE
     val isRecording: Boolean get() = status == VideoStatus.RECORDING
@@ -66,17 +71,3 @@ enum class VideoQuality(val label: String, val description: String) {
     }
 }
 
-/** Video preferences (default quality and camera), stored locally. */
-object VideoPrefs {
-    private const val PREFS = "bvvr_video"
-    private const val KEY_QUALITY = "quality"
-    private const val KEY_FRONT = "front_camera"
-
-    private fun p(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-
-    fun quality(context: Context): VideoQuality = VideoQuality.parse(p(context).getString(KEY_QUALITY, null))
-    fun setQuality(context: Context, q: VideoQuality) = p(context).edit { putString(KEY_QUALITY, q.name) }
-
-    fun front(context: Context): Boolean = p(context).getBoolean(KEY_FRONT, false)
-    fun setFront(context: Context, front: Boolean) = p(context).edit { putBoolean(KEY_FRONT, front) }
-}

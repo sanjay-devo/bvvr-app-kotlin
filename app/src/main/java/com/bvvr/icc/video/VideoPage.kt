@@ -11,6 +11,7 @@ import com.bvvr.icc.R
 import com.bvvr.icc.data.VideoEntity
 import com.bvvr.icc.databinding.ItemRecentVideoBinding
 import com.bvvr.icc.databinding.PageVideoBinding
+import com.bvvr.icc.util.ButtonRow
 import com.bvvr.icc.util.FileNames
 import com.bvvr.icc.util.Format
 
@@ -36,7 +37,10 @@ class VideoPage(private val activity: AppCompatActivity, private val b: PageVide
         val dot = ContextCompat.getColor(activity, if (s.isRecording) R.color.semantic_recording else R.color.text_secondary)
         b.videoStatusDot.backgroundTintList = ColorStateList.valueOf(dot)
         b.btnVideoStop.visibility = if (active) View.VISIBLE else View.GONE
-        b.videoHint.setText(if (active) R.string.video_page_hint_recording else R.string.video_page_hint)
+        // Side by side with Stop the shorter "Camera" label fits on one line; the row stacks if it still does not.
+        b.btnOpenCamera.setText(if (active) R.string.camera_short else R.string.open_camera)
+        b.btnOpenCamera.contentDescription = activity.getString(R.string.open_camera)
+        ButtonRow.fit(b.videoButtonsRow)
         tick()
     }
 

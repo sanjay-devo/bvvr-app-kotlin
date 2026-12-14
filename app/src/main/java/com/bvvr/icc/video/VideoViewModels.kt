@@ -11,7 +11,10 @@ import com.bvvr.icc.BvvrApp
 import com.bvvr.icc.data.RenameResult
 import com.bvvr.icc.data.VideoEntity
 import com.bvvr.icc.data.VideoRepository
+import com.bvvr.icc.util.Neighbours
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -33,24 +36,42 @@ class VideoListViewModel(repository: VideoRepository) : ViewModel() {
     }
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class VideoDetailsViewModel(
     private val repository: VideoRepository,
-    savedState: SavedStateHandle,
+    private val savedState: SavedStateHandle,
 ) : ViewModel() {
-    val id: Long = savedState.get<Long>(VideoDetailsActivity.EXTRA_ID) ?: -1L
+
+    /** The video on screen; changes when the user swipes to the next/previous one (1.0.5, like Audio Details). */
+    val currentId: StateFlow<Long> = savedState.getStateFlow(KEY_CURRENT, savedState.get<Long>(VideoDetailsActivity.EXTRA_ID) ?: -1L)
+    val id: Long get() = currentId.value
 
     val video: StateFlow<VideoEntity?> =
-        repository.observe(id).stateIn(viewModelScope, SharingStarted.Eagerly, null)
+        currentId.flatMapLatest { repository.observe(it) }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** Same order as the Videos list: newest first. */
+    private val all: StateFlow<List<VideoEntity>> =
+        repository.videos.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** +1 = next (older), -1 = previous (newer). Returns false when there is no video that way. */
+    fun move(direction: Int): Boolean {
+        val target = Neighbours.target(all.value.map { it.id }, id, direction) ?: return false
+        savedState[KEY_CURRENT] = target
+        return true
+    }
+
+    fun hasNeighbour(direction: Int): Boolean = Neighbours.target(all.value.map { it.id }, id, direction) != null
 
     suspend fun rename(name: String): RenameResult = repository.rename(id, name)
     suspend fun delete(): Boolean = repository.delete(id)
 
-    /** Saved on the app scope so a note is never lost when the screen closes. */
-    fun saveNote(note: String) {
-        BvvrApp.instance.appScope.launch { repository.updateNote(id, note) }
+    /** Saved on the app scope so a note is never lost when the screen closes or changes video. */
+    fun saveNote(videoId: Long, note: String) {
+        BvvrApp.instance.appScope.launch { repository.updateNote(videoId, note) }
     }
 
     companion object {
+        private const val KEY_CURRENT = "current_id"
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer { VideoDetailsViewModel(BvvrApp.instance.videoRepository, createSavedStateHandle()) }
         }

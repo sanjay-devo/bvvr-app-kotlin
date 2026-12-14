@@ -4,8 +4,12 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.os.PowerManager
 import android.content.pm.ServiceInfo
 import android.os.Binder
 import android.os.Build
@@ -13,6 +17,10 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
+import android.hardware.display.DisplayManager
+import android.view.Display
+import android.view.OrientationEventListener
+import android.view.Surface
 import android.util.Log
 import android.widget.Toast
 import androidx.annotation.StringRes
@@ -20,6 +28,9 @@ import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraState
 import androidx.camera.core.Preview
+import androidx.camera.core.TorchState
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.FileOutputOptions
@@ -36,6 +47,14 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import com.bvvr.icc.BvvrApp
 import com.bvvr.icc.R
+import com.bvvr.icc.autorec.ArmedService
+import com.bvvr.icc.autorec.AutoFailure
+import com.bvvr.icc.autorec.AutoRecOptions
+import com.bvvr.icc.autorec.AutoRecPolicy
+import com.bvvr.icc.autorec.AutoRecPrefs
+import com.bvvr.icc.autorec.AutoRecord
+import com.bvvr.icc.autorec.AutoTrigger
+import com.bvvr.icc.autorec.SegmentPolicy
 import com.bvvr.icc.data.VideoEntity
 import com.bvvr.icc.data.VideoStorage
 import com.bvvr.icc.player.AudioPlayer
@@ -43,6 +62,7 @@ import com.bvvr.icc.recorder.RecorderController
 import com.bvvr.icc.schedule.ScheduleKind
 import com.bvvr.icc.schedule.ScheduleManager
 import com.bvvr.icc.util.FileNames
+import com.bvvr.icc.widget.BvvrWidget
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -61,8 +81,16 @@ import java.io.File
  *   surface; the [VideoCapture] use case and the recording are untouched by that.
  * - Not recording and no screen bound → the service stops and the camera is released.
  * - A force-stop (Settings → Force stop) kills everything; that cannot be survived.
+ *
+ * 1.0.5 armed mode (opt-in: Auto start or "start when charging" enabled on a visible screen): the
+ * service enters the foreground (camera|microphone) from that screen and stays there idle with an
+ * "Auto record armed" notification. While armed and idle the camera is NOT opened (no use cases are
+ * bound) and no wake lock is held. An automatic start is handed to it in-process ([startAuto]): it
+ * binds the camera, records, and unbinds/releases the camera again after each recording when no
+ * camera screen is showing. Continuous recording rotates segments and restarts after recoverable
+ * errors (rate-limited).
  */
-class VideoRecordingService : LifecycleService() {
+class VideoRecordingService : LifecycleService(), ArmedService {
 
     inner class LocalBinder : Binder() {
         val service: VideoRecordingService get() = this@VideoRecordingService
@@ -86,14 +114,58 @@ class VideoRecordingService : LifecycleService() {
     private var pendingStart = false
     private var inForeground = false
 
+    // 1.0.5: armed mode, continuous segments, wake lock, charger triggers
+    private var armed = false
+    private var options = AutoRecOptions()
+    /** Non-null while the current recording was started automatically (kept across segments). */
+    private var autoTrigger: AutoTrigger? = null
+    private var pendingTrigger: AutoTrigger? = null
+    private var pendingSegment = false
+    private var startedNotified = false
+    /** The current stop was asked for to rotate to the next segment. */
+    private var rotating = false
+    /** The current stop was asked for by the user / Auto stop / charger (never restart then). */
+    private var stopRequested = false
+    private val restartLimiter = SegmentPolicy.RestartLimiter()
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var powerReceiver: BroadcastReceiver? = null
+    private val rotateSegment = Runnable { onSegmentDue() }
+    private val startTimeout = Runnable { onStartTimeout() }
+    private val wakeLockRefresh = object : Runnable {
+        override fun run() {
+            if (recording == null) return
+            acquireWakeLock()
+            handler.postDelayed(this, WAKELOCK_REFRESH_MS)
+        }
+    }
+
     private var front = false
     private var quality = VideoQuality.FHD
+    private var aspect = VideoAspect.RATIO_16_9
+    private var orientationMode = VideoOrientation.AUTO
+    /** Torch the user wants (settings default, or toggled on the camera screen); applied when the camera has a flash. */
+    private var torchWanted = false
+    /** Last physical orientation from the sensor as a Surface rotation (null = unknown / lying flat). */
+    private var sensorRotation: Int? = null
+    /** Rotation of the camera screen's display, when it is shown. */
+    private var previewDisplayRotation: Int? = null
+
+    private val orientationListener by lazy {
+        object : OrientationEventListener(this) {
+            override fun onOrientationChanged(orientation: Int) {
+                VideoRotation.fromDegrees(orientation)?.let { sensorRotation = it }
+            }
+        }
+    }
 
     private val storageCheck = object : Runnable {
         override fun run() {
             val dir = currentFile?.parentFile
             if (recording != null && dir != null && dir.usableSpace < MIN_FREE_WHILE_RECORDING) {
-                stopRecording(R.string.err_storage_full_video)
+                if (autoTrigger != null || options.continuous) {
+                    AutoRecord.notifyFailure(this@VideoRecordingService, ScheduleKind.VIDEO, AutoFailure.STORAGE_LOW)
+                }
+                stopRecording(R.string.err_storage_full_video, requested = true)
                 return
             }
             if (recording != null) handler.postDelayed(this, 3000)
@@ -104,14 +176,20 @@ class VideoRecordingService : LifecycleService() {
 
     override fun onCreate() {
         super.onCreate()
-        front = VideoPrefs.front(this)
-        quality = VideoPrefs.quality(this)
-        publish(VideoRecorderState(front = front, quality = quality))
+        applySettings(VideoPrefs.read(this))
+        publish(VideoRecorderState(front = front, quality = quality, aspect = aspect))
+        try {
+            if (orientationListener.canDetectOrientation()) orientationListener.enable()
+        } catch (_: Exception) {
+        }
+        options = AutoRecPrefs.load(this, ScheduleKind.VIDEO)
+        registerPowerReceiver()
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
             try {
                 cameraProvider = future.get()
-                bindUseCases()
+                // 1.0.5: open the camera only for a preview or a recording, never while armed and idle.
+                if (cameraWanted()) bindUseCases()
                 if (pendingStart) {
                     pendingStart = false
                     startRecordingNow()
@@ -121,6 +199,7 @@ class VideoRecordingService : LifecycleService() {
                 toast(R.string.err_camera_unavailable)
                 if (pendingStart) {
                     pendingStart = false
+                    failAuto(AutoFailure.CAMERA_IN_USE)
                     publish(state().copy(status = VideoStatus.IDLE, startedAt = 0))
                     leaveForeground()
                 }
@@ -135,19 +214,172 @@ class VideoRecordingService : LifecycleService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
+        val fgRequired = intent?.getBooleanExtra(AutoRecord.EXTRA_FG_REQUIRED, false) == true
         when (intent?.action) {
-            ACTION_START -> onStartRequested()
+            AutoRecord.ACTION_ARM -> arm(fgRequired)
+            AutoRecord.ACTION_DISARM -> disarm()
+            ACTION_START -> onStartRequested(
+                intent.getStringExtra(AutoRecord.EXTRA_TRIGGER)?.let { t -> AutoTrigger.entries.firstOrNull { it.name == t } },
+            )
             ACTION_STOP -> {
-                if (recording != null) stopRecording(R.string.video_saved)
+                if (recording != null) stopRecording(R.string.video_saved, requested = true)
                 else if (pendingStart) {
                     pendingStart = false
                     publish(state().copy(status = VideoStatus.IDLE, startedAt = 0))
                     leaveForeground()
                 } else leaveForeground()
             }
+            null -> onStickyRestart()
             else -> if (recording == null && !pendingStart) leaveForeground()
         }
-        return START_NOT_STICKY
+        // Armed: ask the system to restart the service if it is killed (see onStickyRestart).
+        return if (armed) START_STICKY else START_NOT_STICKY
+    }
+
+    // ---------------------------------------------------------------- armed mode (1.0.5)
+
+    private fun arm(fgRequired: Boolean) {
+        options = AutoRecPrefs.load(this, ScheduleKind.VIDEO)
+        val wanted = AutoRecord.shouldArm(this, ScheduleKind.VIDEO)
+        if (fgRequired && !inForeground) {
+            // startForegroundService() must be answered with startForeground(), even when refusing.
+            if (!startForegroundWith(AutoRecord.armedNotification(this, ScheduleKind.VIDEO))) {
+                AutoRecord.notifyFailure(this, ScheduleKind.VIDEO, AutoFailure.START_BLOCKED)
+                armed = false
+                leaveForeground()
+                return
+            }
+        }
+        when {
+            !wanted -> { armed = false; leaveForeground() }
+            !hasPermission(Manifest.permission.CAMERA) -> {
+                armed = false
+                AutoRecord.notifyFailure(this, ScheduleKind.VIDEO, AutoFailure.PERMISSION)
+                leaveForeground()
+            }
+            !inForeground -> { armed = false; leaveForeground() } // never armed without a foreground start
+            else -> {
+                armed = true
+                armedInstance = this
+                refreshArmed()
+                if (!cameraWanted()) releaseCamera()
+            }
+        }
+    }
+
+    override fun refreshArmed() {
+        options = AutoRecPrefs.load(this, ScheduleKind.VIDEO)
+        if (armed && inForeground && recording == null && !pendingStart) notifyFg(AutoRecord.armedNotification(this, ScheduleKind.VIDEO))
+    }
+
+    override fun disarm() {
+        armed = false
+        if (armedInstance === this) armedInstance = null
+        if (recording == null && !pendingStart) leaveForeground()
+    }
+
+    override fun startAuto(trigger: AutoTrigger): Boolean {
+        if (recording != null || pendingStart) return true
+        if (!inForeground) return false
+        return beginStart(trigger)
+    }
+
+    /** The system restarted the (armed) service after killing it; the intent is null. */
+    private fun onStickyRestart() {
+        if (recording != null || pendingStart) return
+        if (AutoRecPolicy.canArmFromBackground(Build.VERSION.SDK_INT) && AutoRecord.shouldArm(this, ScheduleKind.VIDEO) &&
+            startForegroundWith(AutoRecord.armedNotification(this, ScheduleKind.VIDEO))
+        ) {
+            arm(fgRequired = false)
+            return
+        }
+        // Android 11+: a background restart would not get camera access; say so instead of pretending.
+        if (AutoRecord.shouldArm(this, ScheduleKind.VIDEO)) AutoRecord.notifyRearm(this)
+        armed = false
+        leaveForeground()
+    }
+
+    private fun registerPowerReceiver() {
+        if (powerReceiver != null) return
+        // Charger broadcasts are not delivered to manifest receivers on Android 8+, so they are only
+        // seen while this service (armed or recording) is running.
+        val r = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                options = AutoRecPrefs.load(this@VideoRecordingService, ScheduleKind.VIDEO)
+                when (intent.action) {
+                    Intent.ACTION_POWER_CONNECTED ->
+                        if (options.powerStart && armed && recording == null && !pendingStart) {
+                            AutoRecord.autoStart(this@VideoRecordingService, ScheduleKind.VIDEO, AutoTrigger.POWER)
+                        }
+                    Intent.ACTION_POWER_DISCONNECTED ->
+                        if (options.powerStop && recording != null) stopRecording(R.string.video_saved, requested = true)
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+        }
+        ContextCompat.registerReceiver(this, r, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        powerReceiver = r
+    }
+
+    private fun unregisterPowerReceiver() {
+        powerReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) {} }
+        powerReceiver = null
+    }
+
+    private fun acquireWakeLock() {
+        if (!options.wakeLock) return
+        val wl = wakeLock ?: getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "BVVR:video-recording").apply { setReferenceCounted(false) }
+        wakeLock = wl
+        try { wl.acquire(WAKELOCK_TIMEOUT_MS) } catch (_: Exception) {} // timeout = safety net; refreshed hourly
+    }
+
+    private fun releaseWakeLock() {
+        handler.removeCallbacks(wakeLockRefresh)
+        wakeLock?.let { if (it.isHeld) try { it.release() } catch (_: Exception) {} }
+        wakeLock = null
+    }
+
+    private fun onSegmentDue() {
+        if (recording == null || !options.continuous || state().status != VideoStatus.RECORDING) return
+        rotating = true
+        stopRecording(R.string.video_saved)
+    }
+
+    /** CameraX never reported the start (camera busy / not opening): give up clearly. */
+    private fun onStartTimeout() {
+        if (recording == null || state().status != VideoStatus.STARTING) return
+        Log.w(TAG, "Recording did not start in time")
+        failAuto(AutoFailure.CAMERA_IN_USE)
+        stopRecording(R.string.err_camera_unavailable, requested = true)
+    }
+
+    /** Posts the failure notification for an automatic start / continuous segment. */
+    private fun failAuto(f: AutoFailure) {
+        if (pendingTrigger != null || autoTrigger != null || pendingSegment) AutoRecord.notifyFailure(this, ScheduleKind.VIDEO, f)
+    }
+
+    /** True when the camera must be open: a preview is shown or a recording is starting / running. */
+    private fun cameraWanted(): Boolean = surfaceProvider != null || recording != null || pendingStart
+
+    /** Unbinds every use case: the camera device is closed. Never while recording. */
+    private fun releaseCamera() {
+        if (recording != null || pendingStart) return
+        val provider = cameraProvider ?: return
+        try {
+            camera?.cameraInfo?.cameraState?.removeObservers(this)
+            camera?.cameraInfo?.torchState?.removeObservers(this)
+            provider.unbindAll()
+        } catch (e: Exception) {
+            Log.w(TAG, "unbind failed", e)
+        }
+        preview = null
+        videoCapture = null
+        camera = null
+        if (state().torch) publish(state().copy(torch = false))
     }
 
     /** Swiped away from Recents: keep recording; release the camera only when idle. */
@@ -159,26 +391,44 @@ class VideoRecordingService : LifecycleService() {
     override fun onDestroy() {
         // The system or a stopService() is destroying us mid-recording: stop so CameraX finalises
         // a playable file (finalisation completes asynchronously; the row is completed on the app scope).
-        if (recording != null) stopRecording(R.string.video_saved)
+        if (recording != null) stopRecording(R.string.video_saved, requested = true)
+        armed = false
+        if (armedInstance === this) armedInstance = null
+        releaseWakeLock()
+        unregisterPowerReceiver()
         handler.removeCallbacksAndMessages(null)
         surfaceProvider = null
+        try { orientationListener.disable() } catch (_: Exception) {}
         super.onDestroy() // lifecycle → DESTROYED: CameraX unbinds and closes the camera
     }
 
     // ---------------------------------------------------------------- preview (camera screen)
 
     /** The camera screen became visible: show the preview. Never affects an ongoing recording. */
-    fun attachPreview(provider: Preview.SurfaceProvider) {
+    fun attachPreview(provider: Preview.SurfaceProvider, displayRotation: Int) {
         surfaceProvider = provider
+        previewDisplayRotation = displayRotation
         val p = preview
-        if (p != null) p.setSurfaceProvider(provider) else bindUseCases()
+        if (p != null) {
+            p.targetRotation = displayRotation
+            p.setSurfaceProvider(provider)
+        } else bindUseCases()
+    }
+
+    /** The camera screen rotated (it is recreated): keep the preview upright. */
+    fun setPreviewRotation(displayRotation: Int) {
+        previewDisplayRotation = displayRotation
+        preview?.targetRotation = displayRotation
     }
 
     /** The camera screen was hidden: drop the preview surface only. VideoCapture keeps recording. */
     fun detachPreview(provider: Preview.SurfaceProvider) {
         if (surfaceProvider !== provider) return
         surfaceProvider = null
+        previewDisplayRotation = null
         preview?.setSurfaceProvider(null)
+        // 1.0.5: an armed (idle) service must not keep the camera open once the screen is gone.
+        if (armed && recording == null && !pendingStart) releaseCamera()
     }
 
     fun flipCamera(): Boolean {
@@ -200,6 +450,71 @@ class VideoRecordingService : LifecycleService() {
         return true
     }
 
+    fun setAspect(a: VideoAspect): Boolean {
+        if (state().isActive) return false
+        if (a == aspect) return true
+        aspect = a
+        VideoPrefs.setAspect(this, a)
+        publish(state().copy(aspect = a))
+        bindUseCases()
+        return true
+    }
+
+    /** Torch on/off; allowed during a recording. Only has an effect when the camera has a flash. */
+    fun setTorch(on: Boolean): Boolean {
+        val cam = camera ?: return false
+        if (!cam.cameraInfo.hasFlashUnit()) return false
+        torchWanted = on
+        try {
+            cam.cameraControl.enableTorch(on)
+        } catch (e: Exception) {
+            Log.w(TAG, "enableTorch failed", e)
+            return false
+        }
+        publish(state().copy(torch = on))
+        return true
+    }
+
+    private fun applySettings(s: VideoSettings) {
+        front = s.front
+        quality = s.quality
+        aspect = s.aspect
+        orientationMode = s.orientation
+        torchWanted = s.torch
+    }
+
+    /**
+     * Widget / notification starts happen without the camera screen: pick up the latest saved
+     * settings (they may have changed since this service was created) and rebind when needed.
+     */
+    private fun reloadSettingsIfHeadless() {
+        if (surfaceProvider != null || recording != null) return
+        val s = VideoPrefs.read(this)
+        val rebind = s.front != front || s.quality != quality || s.aspect != aspect
+        applySettings(s)
+        publish(state().copy(front = front, quality = quality, aspect = aspect))
+        if ((rebind || videoCapture == null) && cameraProvider != null) bindUseCases() else applyTorch()
+    }
+
+    private fun applyTorch() {
+        val cam = camera ?: return
+        val hasFlash = try { cam.cameraInfo.hasFlashUnit() } catch (_: Exception) { false }
+        val on = hasFlash && torchWanted
+        if (hasFlash) {
+            try { cam.cameraControl.enableTorch(on) } catch (_: Exception) {}
+        }
+        publish(state().copy(hasFlash = hasFlash, torch = on))
+    }
+
+    private fun displayRotation(): Int {
+        previewDisplayRotation?.let { return it }
+        return try {
+            getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
+        } catch (_: Exception) {
+            Surface.ROTATION_0
+        }
+    }
+
     /** (Re)binds Preview + VideoCapture to this service's lifecycle. Never while recording. */
     private fun bindUseCases() {
         val provider = cameraProvider ?: return
@@ -219,22 +534,37 @@ class VideoRecordingService : LifecycleService() {
                 .setQualitySelector(
                     QualitySelector.from(quality.cameraXQuality(), FallbackStrategy.lowerQualityOrHigherThan(Quality.SD))
                 )
+                .setAspectRatio(aspect.cameraXRatio())
                 .build()
-            val vc = VideoCapture.withOutput(recorder)
-            val pv = Preview.Builder().build()
+            val vc = VideoCapture.Builder(recorder)
+                .setTargetRotation(recordingRotation())
+                .build()
+            val ratioStrategy = if (aspect == VideoAspect.RATIO_4_3) AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
+            else AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
+            val pv = Preview.Builder()
+                .setResolutionSelector(ResolutionSelector.Builder().setAspectRatioStrategy(ratioStrategy).build())
+                .setTargetRotation(displayRotation())
+                .build()
             surfaceProvider?.let { pv.setSurfaceProvider(it) }
             provider.unbindAll()
             camera?.cameraInfo?.cameraState?.removeObservers(this)
+            camera?.cameraInfo?.torchState?.removeObservers(this)
             val cam = provider.bindToLifecycle(this, selector, pv, vc)
             preview = pv
             videoCapture = vc
             camera = cam
             cam.cameraInfo.cameraState.observe(this) { onCameraState(it) }
+            cam.cameraInfo.torchState.observe(this) { t ->
+                val on = t == TorchState.ON
+                if (state().torch != on) publish(state().copy(torch = on))
+            }
+            applyTorch()
         } catch (e: Exception) {
             Log.e(TAG, "Binding camera failed", e)
             preview = null
             videoCapture = null
             camera = null
+            publish(state().copy(hasFlash = false, torch = false))
             toast(R.string.err_camera_unavailable)
         }
     }
@@ -246,27 +576,62 @@ class VideoRecordingService : LifecycleService() {
         if (fatal && recording != null) {
             // Camera disconnected / taken by another app / disabled: finalise what was recorded.
             Log.w(TAG, "Camera error ${error.code} while recording; finalising")
-            stopRecording(R.string.err_camera_disconnected)
+            val inUse = error.code == CameraState.ERROR_CAMERA_IN_USE || error.code == CameraState.ERROR_MAX_CAMERAS_IN_USE ||
+                error.code == CameraState.ERROR_CAMERA_DISABLED
+            if (inUse) failAuto(AutoFailure.CAMERA_IN_USE)
+            // A camera taken by another app is not retried (the restart limiter also caps other errors).
+            stopRecording(R.string.err_camera_disconnected, requested = inUse)
         }
     }
 
     // ---------------------------------------------------------------- start
 
-    private fun onStartRequested() {
+    /** Rotation written into the next recording, from the Orientation setting and how the phone is held. */
+    private fun recordingRotation(): Int =
+        VideoRotation.targetRotation(orientationMode, sensorRotation, displayRotation())
+
+    private fun onStartRequested(trigger: AutoTrigger? = null) {
         if (recording != null || pendingStart) {
             enterForeground()
             return
         }
         // startForegroundService() requires startForeground() promptly, even when we then refuse.
+        // Already in the foreground (armed): only the notification changes, startForeground() is not repeated.
         if (!enterForeground()) {
-            toast(R.string.err_video_start)
+            if (trigger != null) AutoRecord.notifyFailure(this, ScheduleKind.VIDEO, AutoFailure.START_BLOCKED)
+            else toast(R.string.err_video_start)
             leaveForeground()
             return
         }
+        beginStart(trigger)
+    }
+
+    /** Checks, then starts (or waits for the camera). [trigger] != null for automatic starts. */
+    private fun beginStart(trigger: AutoTrigger?, segment: Boolean = false): Boolean {
+        options = AutoRecPrefs.load(this, ScheduleKind.VIDEO)
+        pendingTrigger = trigger
+        pendingSegment = segment
         when {
-            !hasPermission(Manifest.permission.CAMERA) -> refuse(R.string.err_camera_permission)
-            RecorderController.state.value.isActive -> refuse(R.string.err_audio_active)
-            VideoStorage.directory(this).usableSpace < MIN_FREE_TO_START -> refuse(R.string.err_no_space)
+            !hasPermission(Manifest.permission.CAMERA) -> refuse(R.string.err_camera_permission, AutoFailure.PERMISSION)
+            RecorderController.state.value.isActive -> refuse(R.string.err_audio_active, AutoFailure.MIC_BUSY)
+            !SegmentPolicy.canStartNext(VideoStorage.directory(this).usableSpace, MIN_FREE_TO_START) ->
+                refuse(R.string.err_no_space, AutoFailure.STORAGE_LOW)
+            else -> {
+                if (!inForeground) {
+                    refuse(R.string.err_video_start, AutoFailure.START_BLOCKED)
+                    return false
+                }
+                notifyFg(buildNotification())
+                reloadSettingsIfHeadless()
+                startWhenBound()
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun startWhenBound() {
+        when {
             videoCapture == null -> {
                 pendingStart = true
                 publish(state().copy(status = VideoStatus.STARTING))
@@ -274,15 +639,19 @@ class VideoRecordingService : LifecycleService() {
                     // Provider ready but nothing bound yet: bind now and start, or give up clearly.
                     bindUseCases()
                     pendingStart = false
-                    if (videoCapture != null) startRecordingNow() else refuse(R.string.err_camera_unavailable)
+                    if (videoCapture != null) startRecordingNow() else refuse(R.string.err_camera_unavailable, AutoFailure.CAMERA_IN_USE)
                 }
             }
             else -> startRecordingNow()
         }
     }
 
-    private fun refuse(@StringRes message: Int) {
-        toast(message)
+    private fun refuse(@StringRes message: Int, failure: AutoFailure? = null) {
+        val auto = pendingTrigger != null || pendingSegment
+        if (auto && failure != null) AutoRecord.notifyFailure(this, ScheduleKind.VIDEO, failure) else toast(message)
+        pendingTrigger = null
+        pendingSegment = false
+        autoTrigger = null
         publish(state().copy(status = VideoStatus.IDLE, startedAt = 0))
         leaveForeground()
     }
@@ -291,36 +660,46 @@ class VideoRecordingService : LifecycleService() {
     private fun startRecordingNow() {
         val vc = videoCapture
         if (vc == null) {
-            refuse(R.string.err_camera_unavailable)
+            refuse(R.string.err_camera_unavailable, AutoFailure.CAMERA_IN_USE)
             return
         }
         if (RecorderController.state.value.isActive) {
-            refuse(R.string.err_audio_active)
+            refuse(R.string.err_audio_active, AutoFailure.MIC_BUSY)
             return
         }
         val dir = VideoStorage.directory(this)
         if (dir.usableSpace < MIN_FREE_TO_START) {
-            refuse(R.string.err_no_space)
+            refuse(R.string.err_no_space, AutoFailure.STORAGE_LOW)
             return
         }
         AudioPlayer.release() // never play audio while recording
+        // Orientation is fixed for the whole file at start (Portrait / Landscape / Auto from how the phone is held).
+        orientationMode = VideoPrefs.orientation(this)
+        try { vc.targetRotation = recordingRotation() } catch (_: Exception) {}
 
         val start = System.currentTimeMillis()
         val file = FileNames.uniqueFile(dir, start, FileNames.VIDEO_EXTENSION)
-        val options = FileOutputOptions.Builder(file)
+        val outputOptions = FileOutputOptions.Builder(file)
             .setFileSizeLimit((dir.usableSpace - MIN_FREE_WHILE_RECORDING).coerceAtLeast(5L * 1024 * 1024))
             .build()
         val rec = try {
-            var pending = vc.output.prepareRecording(this, options)
+            var pending = vc.output.prepareRecording(this, outputOptions)
             if (hasPermission(Manifest.permission.RECORD_AUDIO)) pending = pending.withAudioEnabled()
             pending.start(ContextCompat.getMainExecutor(this)) { onRecordEvent(it) }
         } catch (e: Exception) {
             Log.e(TAG, "Could not start recording", e)
             file.delete()
-            refuse(R.string.err_video_start)
+            refuse(R.string.err_video_start, AutoFailure.START_BLOCKED)
             return
         }
         recording = rec
+        // 1.0.5: carry the automatic trigger over segments; a manual start clears it.
+        autoTrigger = pendingTrigger ?: if (pendingSegment) autoTrigger else null
+        if (!pendingSegment) startedNotified = false
+        pendingTrigger = null
+        pendingSegment = false
+        rotating = false
+        stopRequested = false
         currentFile = file
         startWall = start
         val entity = VideoEntity(
@@ -340,13 +719,27 @@ class VideoRecordingService : LifecycleService() {
         ScheduleManager.cancelStartNotification(this, ScheduleKind.VIDEO)
         publish(state().copy(status = VideoStatus.STARTING))
         handler.postDelayed(storageCheck, 3000)
+        handler.removeCallbacks(startTimeout)
+        handler.postDelayed(startTimeout, START_TIMEOUT_MS)
+        if (options.wakeLock) {
+            acquireWakeLock()
+            handler.removeCallbacks(wakeLockRefresh)
+            handler.postDelayed(wakeLockRefresh, WAKELOCK_REFRESH_MS)
+        }
     }
 
     private fun onRecordEvent(event: VideoRecordEvent) {
         when (event) {
             is VideoRecordEvent.Start -> {
+                handler.removeCallbacks(startTimeout)
                 publish(state().copy(status = VideoStatus.RECORDING, startedAt = SystemClock.elapsedRealtime()))
                 updateNotification()
+                handler.removeCallbacks(rotateSegment)
+                if (options.continuous) handler.postDelayed(rotateSegment, SegmentPolicy.segmentMs(options.segmentMinutes))
+                if (autoTrigger != null && !startedNotified) {
+                    startedNotified = true
+                    AutoRecord.onAutoStarted(this, ScheduleKind.VIDEO)
+                }
             }
             is VideoRecordEvent.Finalize -> onFinalized(event)
             else -> Unit
@@ -355,8 +748,15 @@ class VideoRecordingService : LifecycleService() {
 
     // ---------------------------------------------------------------- stop & save
 
-    private fun stopRecording(@StringRes message: Int) {
+    /** [requested] = user / Auto stop / charger / storage: the recording is not restarted. */
+    private fun stopRecording(@StringRes message: Int, requested: Boolean = false) {
         val rec = recording ?: return
+        if (requested) {
+            stopRequested = true
+            rotating = false
+        }
+        handler.removeCallbacks(rotateSegment)
+        handler.removeCallbacks(startTimeout)
         stopMessage = message
         publish(state().copy(status = VideoStatus.STOPPING))
         handler.removeCallbacks(storageCheck)
@@ -392,19 +792,47 @@ class VideoRecordingService : LifecycleService() {
         stopMessage = R.string.video_saved
         if (event.error != VideoRecordEvent.Finalize.ERROR_NONE) Log.w(TAG, "Finalize error ${event.error}", event.cause)
 
-        publish(state().copy(status = VideoStatus.IDLE, startedAt = 0))
-        leaveForeground()
+        handler.removeCallbacks(rotateSegment)
+        handler.removeCallbacks(startTimeout)
+
+        // 1.0.5 continuous recording: next segment after a rotation, or a limited restart after a
+        // recoverable error. Storage / camera-in-use / user stops are never restarted.
+        val storageError = event.error == VideoRecordEvent.Finalize.ERROR_FILE_SIZE_LIMIT_REACHED ||
+            event.error == VideoRecordEvent.Finalize.ERROR_INSUFFICIENT_STORAGE
+        if (storageError && (autoTrigger != null || options.continuous)) {
+            AutoRecord.notifyFailure(this, ScheduleKind.VIDEO, AutoFailure.STORAGE_LOW)
+        }
+        val continueNext = options.continuous && !stopRequested && !storageError && (
+            (rotating && event.error == VideoRecordEvent.Finalize.ERROR_NONE) ||
+                (event.error != VideoRecordEvent.Finalize.ERROR_NONE && restartLimiter.tryAcquire(SystemClock.elapsedRealtime()))
+            )
+        rotating = false
+        stopRequested = false
 
         if (file != null && entity != null && idDeferred != null) {
             val noData = event.error == VideoRecordEvent.Finalize.ERROR_NO_VALID_DATA
             app.appScope.launch {
                 val id = idDeferred.await()
                 val saved = withContext(Dispatchers.IO) { finalizeRow(id, entity, file, end, recordedMs, noData) }
-                toast(if (saved) message else R.string.err_video_not_saved)
+                if (!continueNext || !saved || message != R.string.video_saved) toast(if (saved) message else R.string.err_video_not_saved)
             }
         }
-        // The camera screen may still be bound (preview); rebind lazily for the next recording.
-        if (cameraProvider != null && videoCapture == null) bindUseCases()
+
+        if (continueNext) {
+            // Same service, same foreground start: no new startForeground() from the background.
+            beginStart(autoTrigger, segment = true) // on failure it notifies, publishes IDLE and re-arms / stops
+            return
+        }
+        restartLimiter.reset()
+        autoTrigger = null
+        publish(state().copy(status = VideoStatus.IDLE, startedAt = 0))
+        leaveForeground()
+        if (surfaceProvider != null) {
+            // The camera screen is still showing the preview; rebind lazily for the next recording.
+            if (cameraProvider != null && videoCapture == null) bindUseCases()
+        } else {
+            releaseCamera() // 1.0.5: release the camera after each recording when no screen shows it
+        }
     }
 
     private suspend fun finalizeRow(id: Long, entity: VideoEntity, file: File, end: Long, recordedMs: Long, noData: Boolean): Boolean {
@@ -434,13 +862,25 @@ class VideoRecordingService : LifecycleService() {
 
     // ---------------------------------------------------------------- foreground & notification
 
-    private fun enterForeground(): Boolean = try {
+    /**
+     * Shows the recording notification. Already in the foreground (armed, or a second command): only
+     * the notification is updated — startForeground() is not called again from the background.
+     */
+    private fun enterForeground(): Boolean {
+        if (inForeground) {
+            notifyFg(buildNotification())
+            return true
+        }
+        return startForegroundWith(buildNotification())
+    }
+
+    private fun startForegroundWith(n: Notification): Boolean = try {
         var type = 0
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
             if (hasPermission(Manifest.permission.RECORD_AUDIO)) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
         }
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), type)
+        ServiceCompat.startForeground(this, NOTIFICATION_ID, n, type)
         inForeground = true
         true
     } catch (e: Exception) {
@@ -449,9 +889,20 @@ class VideoRecordingService : LifecycleService() {
         false
     }
 
-    /** Leaves the foreground and drops the "started" state; stays alive only while a screen is bound. */
+    /**
+     * Not recording: back to the armed (idle) state, or leave the foreground and stop; the service
+     * then stays alive only while a camera screen is bound.
+     */
     private fun leaveForeground() {
         if (recording != null || pendingStart) return
+        releaseWakeLock()
+        if (armed && inForeground) {
+            notifyFg(AutoRecord.armedNotification(this, ScheduleKind.VIDEO))
+            if (surfaceProvider == null) releaseCamera()
+            return
+        }
+        if (armedInstance === this) armedInstance = null
+        armed = false
         if (inForeground) {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             inForeground = false
@@ -460,9 +911,14 @@ class VideoRecordingService : LifecycleService() {
     }
 
     private fun updateNotification() {
+        if (!inForeground || (recording == null && !pendingStart)) return
+        notifyFg(buildNotification())
+    }
+
+    private fun notifyFg(n: Notification) {
         if (!inForeground) return
         try {
-            NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, buildNotification())
+            NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, n)
         } catch (_: SecurityException) {
             // Notifications not allowed; recording continues.
         }
@@ -482,7 +938,7 @@ class VideoRecordingService : LifecycleService() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_videocam)
             .setContentTitle(getString(R.string.video_notif_recording))
-            .setContentText("$camera · ${s.quality.label}")
+            .setContentText("$camera · ${s.quality.label} · ${s.aspect.label}")
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -501,7 +957,12 @@ class VideoRecordingService : LifecycleService() {
 
     private fun state() = VideoRecorderController.state.value
 
-    private fun publish(s: VideoRecorderState) = VideoRecorderController.update(s)
+    private fun publish(s: VideoRecorderState) {
+        val before = state()
+        VideoRecorderController.update(s)
+        // Keep the 1x1 video widget in sync (start / stop / error); cheap, and only when it changes.
+        if (before.isActive != s.isActive || before.status != s.status) BvvrWidget.updateVideo(this, s)
+    }
 
     private fun hasPermission(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
 
@@ -517,5 +978,13 @@ class VideoRecordingService : LifecycleService() {
         const val ACTION_STOP = "com.bvvr.icc.video.action.STOP"
         private const val MIN_FREE_TO_START = 50L * 1024 * 1024
         private const val MIN_FREE_WHILE_RECORDING = 20L * 1024 * 1024
+        private const val START_TIMEOUT_MS = 15_000L
+        private const val WAKELOCK_TIMEOUT_MS = 2 * 60 * 60_000L
+        private const val WAKELOCK_REFRESH_MS = 60 * 60_000L
+
+        /** The running service while it is armed (in the foreground, started from a visible screen). */
+        @Volatile
+        var armedInstance: VideoRecordingService? = null
+            private set
     }
 }

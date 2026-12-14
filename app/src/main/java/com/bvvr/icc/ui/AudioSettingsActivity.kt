@@ -6,6 +6,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import com.bvvr.icc.R
+import com.bvvr.icc.autorec.AutoRecord
 import com.bvvr.icc.databinding.ActivityAudioSettingsBinding
 import com.bvvr.icc.schedule.ScheduleKind
 import com.bvvr.icc.util.applySystemInsets
@@ -15,9 +16,11 @@ class AudioSettingsActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityAudioSettingsBinding
     private lateinit var scheduleUi: ScheduleUi
+    private lateinit var autoRecUi: AutoRecUi
 
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         scheduleUi.render()
+        AutoRecord.sync(this, ScheduleKind.AUDIO, fromForeground = true) // arm now that access may be granted
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -38,10 +41,18 @@ class AudioSettingsActivity : AppCompatActivity() {
             requiredPermissions = { listOf(Manifest.permission.RECORD_AUDIO) },
             permissionLauncher = permissions,
         )
+        autoRecUi = AutoRecUi(
+            activity = this,
+            b = binding.autorec,
+            kind = ScheduleKind.AUDIO,
+            requiredPermissions = { listOf(Manifest.permission.RECORD_AUDIO) },
+            permissionLauncher = permissions,
+        )
     }
 
     override fun onResume() {
         super.onResume()
-        scheduleUi.onResume() // exact-alarm permission may have changed
+        scheduleUi.onResume()
+        autoRecUi.onResume() // exact-alarm permission may have changed
     }
 }

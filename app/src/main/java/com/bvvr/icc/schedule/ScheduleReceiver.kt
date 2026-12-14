@@ -1,106 +1,34 @@
 package com.bvvr.icc.schedule
 
 import android.app.AlarmManager
-import android.app.ForegroundServiceStartNotAllowedException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.os.Build
-import androidx.core.content.ContextCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.ProcessLifecycleOwner
-import com.bvvr.icc.R
-import com.bvvr.icc.recorder.RecorderController
-import com.bvvr.icc.recorder.RecordingService
-import com.bvvr.icc.video.VideoRecorderController
-import com.bvvr.icc.video.VideoRecordingService
+import com.bvvr.icc.autorec.AutoRecPrefs
+import com.bvvr.icc.autorec.AutoRecord
+import com.bvvr.icc.autorec.AutoTrigger
 
-/** Fires a scheduled auto start / auto stop (audio or video), then arms the next occurrence. */
+/**
+ * Fires a scheduled auto start / auto stop (audio or video), then arms the next occurrence.
+ *
+ * 1.0.5: the start is handed to [AutoRecord.autoStart], which records inside the pre-armed
+ * foreground service when it is running (no notification tap needed), and otherwise posts a clear
+ * notification saying why it could not start. The stop goes to [AutoRecord.autoStop].
+ */
 class ScheduleReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val (kind, isStart) = ScheduleKind.fromAction(intent.action) ?: return
         val s = ScheduleStore.load(context, kind)
-        when (kind) {
-            ScheduleKind.AUDIO -> if (isStart) { if (s.startEnabled) audioStart(context) } else if (s.stopEnabled) audioStop(context)
-            ScheduleKind.VIDEO -> if (isStart) { if (s.startEnabled) videoStart(context) } else if (s.stopEnabled) videoStop(context)
-        }
-        ScheduleManager.reschedule(context, kind)
-    }
-
-    private fun appVisible(): Boolean =
-        ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
-
-    // ---------------------------------------------------------------- audio
-
-    private fun audioStart(context: Context) {
-        if (RecorderController.state.value.isActive) return
-        if (VideoRecorderController.state.value.isActive) {
-            // One recording uses the microphone at a time.
-            ScheduleManager.notifyStartAction(context, R.string.schedule_skipped_video_active)
-            return
-        }
-        if (!ScheduleManager.hasMic(context)) {
-            ScheduleManager.notifyStartAction(context)
-            return
-        }
-        // Android 11+ only gives a background-started service microphone access when the app is
-        // visible (or after a user tap). On Android 14+ starting a microphone service from the
-        // background throws. An exact alarm exempts the *start* itself (Android 12+), not the mic
-        // rule, so start directly only when it will really record; otherwise ask with a notification.
-        if (appVisible() || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            try {
-                ContextCompat.startForegroundService(
-                    context,
-                    Intent(context, RecordingService::class.java)
-                        .setAction(RecordingService.ACTION_START)
-                        .putExtra(RecordingService.EXTRA_FROM_SCHEDULE, true),
-                )
-                return
-            } catch (e: Exception) {
-                // ForegroundServiceStartNotAllowedException (Android 12+) / SecurityException (14+)
-                // or any other refusal: fall back to the notification below.
-                android.util.Log.w("BVVR", "Auto start not allowed directly (start-not-allowed=${isStartNotAllowed(e)})", e)
+        try {
+            if (isStart) {
+                if (s.startEnabled) AutoRecord.autoStart(context, kind, AutoTrigger.SCHEDULE)
+            } else if (s.stopEnabled) {
+                AutoRecord.autoStop(context, kind)
             }
-        }
-        ScheduleManager.notifyStartAction(context)
-    }
-
-    private fun audioStop(context: Context) {
-        ScheduleManager.cancelStartNotification(context, ScheduleKind.AUDIO)
-        if (!RecorderController.state.value.isActive) return
-        try {
-            // The recording service is already in the foreground, so this is delivered.
-            context.startService(Intent(context, RecordingService::class.java).setAction(RecordingService.ACTION_STOP))
-        } catch (_: Exception) {
+        } finally {
+            ScheduleManager.reschedule(context, kind)
         }
     }
-
-    // ---------------------------------------------------------------- video
-
-    private fun videoStart(context: Context) {
-        if (VideoRecorderController.state.value.isActive) return
-        if (RecorderController.state.value.isActive) {
-            ScheduleManager.notifyVideoStartAction(context, R.string.schedule_skipped_audio_active)
-            return
-        }
-        // Android 14+ blocks starting a camera foreground service from the background, and older
-        // versions restrict camera access from the background too. Always ask with a notification;
-        // its action opens the camera screen, which starts recording after the user's tap.
-        ScheduleManager.notifyVideoStartAction(context)
-    }
-
-    private fun videoStop(context: Context) {
-        ScheduleManager.cancelStartNotification(context, ScheduleKind.VIDEO)
-        if (!VideoRecorderController.state.value.isActive) return
-        try {
-            context.startService(Intent(context, VideoRecordingService::class.java).setAction(VideoRecordingService.ACTION_STOP))
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun isStartNotAllowed(e: Exception): Boolean =
-        e is SecurityException ||
-            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && e is ForegroundServiceStartNotAllowedException)
 }
 
 /**
@@ -108,13 +36,44 @@ class ScheduleReceiver : BroadcastReceiver() {
  * "Alarms & reminders" permission. (LOCKED_BOOT_COMPLETED is not used: schedules are stored in
  * credential-encrypted storage, which is not readable before the first unlock; BOOT_COMPLETED
  * arrives right after it.)
+ *
+ * 1.0.5:
+ * - The armed service is restored with [AutoRecord.syncAll]: directly on Android 8–10; on Android
+ *   11+ (where a service started from the background gets no microphone/camera access, and 14+
+ *   forbids it from BOOT_COMPLETED) a "Tap to re-arm" notification is posted instead.
+ * - autoRecBootStart: after boot, start recording (records directly on Android 8–10; on 11+ the
+ *   service cannot be armed yet, so a notification with a Start button is posted).
+ * - autoRecStartOnSystemEvents: after boot, app update or a clock / time-zone change, resume a
+ *   schedule window that is in progress (Auto start passed, its Auto stop not reached yet).
  */
 class ScheduleBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        when (intent.action) {
-            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED, Intent.ACTION_TIME_CHANGED,
-            Intent.ACTION_TIMEZONE_CHANGED, AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED,
-            -> ScheduleManager.reschedule(context)
+        val action = intent.action ?: return
+        val boot = action == Intent.ACTION_BOOT_COMPLETED || action == ACTION_QUICKBOOT
+        val systemEvent = boot || action == Intent.ACTION_MY_PACKAGE_REPLACED ||
+            action == Intent.ACTION_TIME_CHANGED || action == Intent.ACTION_TIMEZONE_CHANGED
+        if (!systemEvent && action != AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED) return
+
+        ScheduleManager.reschedule(context)
+        if (boot || action == Intent.ACTION_MY_PACKAGE_REPLACED) AutoRecord.syncAll(context, fromForeground = false)
+        if (!systemEvent) return
+
+        val now = System.currentTimeMillis()
+        // Audio first, video second: only one recording can use the microphone, so if both ask,
+        // video gets the "audio is recording" notification instead of failing silently.
+        ScheduleKind.entries.forEach { kind ->
+            val o = AutoRecPrefs.load(context, kind)
+            val trigger = when {
+                boot && o.bootStart -> AutoTrigger.BOOT
+                o.systemEvents && ScheduleMath.isInWindow(now, ScheduleStore.load(context, kind)) -> AutoTrigger.SYSTEM_EVENT
+                else -> null
+            }
+            if (trigger != null) AutoRecord.autoStart(context, kind, trigger)
         }
+    }
+
+    companion object {
+        /** Some OEM ROMs send this instead of BOOT_COMPLETED after a fast reboot. */
+        const val ACTION_QUICKBOOT = "android.intent.action.QUICKBOOT_POWERON"
     }
 }

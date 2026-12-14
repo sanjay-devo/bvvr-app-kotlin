@@ -4,6 +4,10 @@ import android.Manifest
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
+import android.os.PowerManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
@@ -24,6 +28,15 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.bvvr.icc.BvvrApp
+import com.bvvr.icc.autorec.ArmedService
+import com.bvvr.icc.autorec.AutoFailure
+import com.bvvr.icc.autorec.AutoRecOptions
+import com.bvvr.icc.autorec.AutoRecPolicy
+import com.bvvr.icc.autorec.AutoRecPrefs
+import com.bvvr.icc.autorec.AutoRecord
+import com.bvvr.icc.autorec.AutoTrigger
+import com.bvvr.icc.autorec.SegmentPolicy
+import com.bvvr.icc.schedule.ScheduleKind
 import com.bvvr.icc.R
 import com.bvvr.icc.data.RecordingEntity
 import com.bvvr.icc.data.RecordingStorage
@@ -42,9 +55,14 @@ import java.io.File
 
 /**
  * Foreground service (type microphone) that owns the MediaRecorder. Recording continues while the
- * user switches apps or locks the screen. It only ever starts from an explicit user action.
+ * user switches apps or locks the screen.
+ *
+ * 1.0.5 armed mode (opt-in by enabling Auto start / start-when-charging): the service is started from
+ * a visible screen and stays in the foreground, idle (no microphone, no wake lock), with an "Auto
+ * record armed" notification. Automatic starts are handed to it in-process ([startAuto]) and record
+ * directly, keeping the while-in-use microphone access it got when it was started.
  */
-class RecordingService : Service() {
+class RecordingService : Service(), ArmedService {
 
     private val app get() = application as BvvrApp
     private val handler = Handler(Looper.getMainLooper())
@@ -58,13 +76,21 @@ class RecordingService : Service() {
     private var recordingCallback: AudioManager.AudioRecordingCallback? = null
     private var modeListener: Any? = null
 
-    /** Live HH:MM:SS on the Home screen widget while recording. */
-    private val widgetTicker = object : Runnable {
+    // 1.0.5: armed mode, continuous segments, wake lock, charger triggers
+    private var inForeground = false
+    private var armed = false
+    private var options = AutoRecOptions()
+    private var autoTrigger: AutoTrigger? = null
+    private val restartLimiter = SegmentPolicy.RestartLimiter()
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var powerReceiver: BroadcastReceiver? = null
+
+    private val rotateSegment = Runnable { onSegmentDue() }
+    private val wakeLockRefresh = object : Runnable {
         override fun run() {
-            val state = RecorderController.state.value
-            if (recorder == null || state.status != RecStatus.RECORDING) return
-            BvvrWidget.updateTimer(this@RecordingService, state.elapsedMs())
-            handler.postDelayed(this, 1000)
+            if (recorder == null) return
+            acquireWakeLock()
+            handler.postDelayed(this, WAKELOCK_REFRESH_MS)
         }
     }
 
@@ -72,16 +98,15 @@ class RecordingService : Service() {
         RecorderController.update(state)
         if (state.isActive) ScheduleManager.cancelStartNotification(this) // the scheduled-start prompt is done
         BvvrWidget.updateAll(this, state)
-        handler.removeCallbacks(widgetTicker)
-        if (state.status == RecStatus.RECORDING && BvvrWidget.ids(this).isNotEmpty()) {
-            handler.postDelayed(widgetTicker, 1000)
-        }
     }
 
     private val storageCheck = object : Runnable {
         override fun run() {
             val dir = currentFile?.parentFile
             if (recorder != null && dir != null && dir.usableSpace < MIN_FREE_WHILE_RECORDING) {
+                if (autoTrigger != null || options.continuous) {
+                    AutoRecord.notifyFailure(this@RecordingService, ScheduleKind.AUDIO, AutoFailure.STORAGE_LOW)
+                }
                 stopRecording(R.string.err_storage_full)
                 return
             }
@@ -94,11 +119,19 @@ class RecordingService : Service() {
     override fun onCreate() {
         super.onCreate()
         audioManager = getSystemService(AudioManager::class.java)
+        options = AutoRecPrefs.load(this, ScheduleKind.AUDIO)
+        registerPowerReceiver()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val fgRequired = intent?.getBooleanExtra(AutoRecord.EXTRA_FG_REQUIRED, false) == true
         when (intent?.action) {
-            ACTION_START -> startRecording(fromSchedule = intent.getBooleanExtra(EXTRA_FROM_SCHEDULE, false))
+            AutoRecord.ACTION_ARM -> arm(fgRequired)
+            AutoRecord.ACTION_DISARM -> disarm()
+            ACTION_START -> {
+                val trigger = intent.getStringExtra(AutoRecord.EXTRA_TRIGGER)?.let { t -> AutoTrigger.entries.firstOrNull { it.name == t } }
+                startRecording(fromSchedule = intent.getBooleanExtra(EXTRA_FROM_SCHEDULE, false) || trigger != null, trigger = trigger)
+            }
             ACTION_PAUSE -> pauseRecording(interrupted = false)
             ACTION_RESUME -> resumeRecording()
             ACTION_STOP -> stopRecording(R.string.saved)
@@ -111,47 +144,171 @@ class RecordingService : Service() {
                     startRecording()
                 }
             }
-            else -> if (recorder == null) stopSelf()
+            null -> onStickyRestart()
+            else -> if (recorder == null) finishService()
         }
-        return START_NOT_STICKY
+        // Armed: ask the system to restart the service if it is killed (see onStickyRestart).
+        return if (armed) START_STICKY else START_NOT_STICKY
+    }
+
+    // ---------------------------------------------------------------- armed mode (1.0.5)
+
+    private fun arm(fgRequired: Boolean) {
+        options = AutoRecPrefs.load(this, ScheduleKind.AUDIO)
+        val wanted = AutoRecord.shouldArm(this, ScheduleKind.AUDIO)
+        if (fgRequired && recorder == null) {
+            // startForegroundService() must be answered with startForeground(), even when refusing.
+            if (!startForegroundWith(AutoRecord.armedNotification(this, ScheduleKind.AUDIO))) {
+                AutoRecord.notifyFailure(this, ScheduleKind.AUDIO, AutoFailure.START_BLOCKED)
+                armed = false
+                finishService()
+                return
+            }
+        }
+        when {
+            !wanted -> { armed = false; finishService() }
+            !ScheduleManager.hasMic(this) -> {
+                armed = false
+                AutoRecord.notifyFailure(this, ScheduleKind.AUDIO, AutoFailure.PERMISSION)
+                finishService()
+            }
+            !inForeground -> { armed = false; finishService() } // never armed without a foreground start
+            else -> {
+                armed = true
+                armedInstance = this
+                refreshArmed()
+            }
+        }
+    }
+
+    override fun refreshArmed() {
+        options = AutoRecPrefs.load(this, ScheduleKind.AUDIO)
+        if (armed && recorder == null && inForeground) notify(AutoRecord.armedNotification(this, ScheduleKind.AUDIO))
+    }
+
+    override fun disarm() {
+        armed = false
+        if (armedInstance === this) armedInstance = null
+        if (recorder == null) finishService()
+    }
+
+    override fun startAuto(trigger: AutoTrigger): Boolean {
+        if (recorder != null) return true
+        return startRecording(fromSchedule = true, trigger = trigger)
+    }
+
+    /** The system restarted the (armed) service after killing it; the intent is null. */
+    private fun onStickyRestart() {
+        if (recorder != null) return
+        if (AutoRecPolicy.canArmFromBackground(Build.VERSION.SDK_INT) && AutoRecord.shouldArm(this, ScheduleKind.AUDIO) &&
+            startForegroundWith(AutoRecord.armedNotification(this, ScheduleKind.AUDIO))
+        ) {
+            arm(fgRequired = false)
+            return
+        }
+        // Android 11+: a background restart would not get microphone access; say so instead of pretending.
+        if (AutoRecord.shouldArm(this, ScheduleKind.AUDIO)) AutoRecord.notifyRearm(this)
+        armed = false
+        finishService()
+    }
+
+    private fun registerPowerReceiver() {
+        if (powerReceiver != null) return
+        // Charger broadcasts are not delivered to manifest receivers on Android 8+, so they are only
+        // seen while this service (armed or recording) is running.
+        val r = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                options = AutoRecPrefs.load(this@RecordingService, ScheduleKind.AUDIO)
+                when (intent.action) {
+                    Intent.ACTION_POWER_CONNECTED ->
+                        if (options.powerStart && recorder == null && armed) AutoRecord.autoStart(this@RecordingService, ScheduleKind.AUDIO, AutoTrigger.POWER)
+                    Intent.ACTION_POWER_DISCONNECTED ->
+                        if (options.powerStop && recorder != null) stopRecording(R.string.saved)
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+        }
+        ContextCompat.registerReceiver(this, r, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        powerReceiver = r
+    }
+
+    private fun unregisterPowerReceiver() {
+        powerReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) {} }
+        powerReceiver = null
+    }
+
+    // ---------------------------------------------------------------- wake lock & segments (1.0.5)
+
+    private fun acquireWakeLock() {
+        if (!options.wakeLock) return
+        val wl = wakeLock ?: getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "BVVR:audio-recording").apply { setReferenceCounted(false) }
+        wakeLock = wl
+        try { wl.acquire(WAKELOCK_TIMEOUT_MS) } catch (_: Exception) {} // timeout = safety net; refreshed hourly
+    }
+
+    private fun releaseWakeLock() {
+        handler.removeCallbacks(wakeLockRefresh)
+        wakeLock?.let { if (it.isHeld) try { it.release() } catch (_: Exception) {} }
+        wakeLock = null
+    }
+
+    private fun onSegmentDue() {
+        if (recorder == null || !options.continuous) return
+        if (RecorderController.state.value.status != RecStatus.RECORDING) {
+            handler.postDelayed(rotateSegment, 60_000L) // paused (e.g. a call): rotate once it records again
+            return
+        }
+        stopRecording(R.string.saved, next = true)
     }
 
     // ---------------------------------------------------------------- start
 
-    private fun startRecording(fromSchedule: Boolean = false) {
+    /**
+     * [trigger] != null for automatic starts; [segment] = the next file of a continuous recording.
+     * Calls startForeground() only when not yet in the foreground: an armed service must not be
+     * promoted again from the background (it already has its microphone access).
+     */
+    private fun startRecording(fromSchedule: Boolean = false, trigger: AutoTrigger? = null, segment: Boolean = false): Boolean {
         if (recorder != null) {
             // Already recording: keep the existing session (prevents duplicates).
             enterForeground()
-            return
+            return true
         }
+        options = AutoRecPrefs.load(this, ScheduleKind.AUDIO)
+        val auto = fromSchedule || trigger != null
         if (VideoRecorderController.state.value.isActive) {
             // Audio and video recording are independent but share the microphone: the second one is blocked.
             enterForeground() // satisfy startForegroundService() before stopping
-            toast(R.string.err_video_active)
+            if (auto) AutoRecord.notifyFailure(this, ScheduleKind.AUDIO, AutoFailure.MIC_BUSY) else toast(R.string.err_video_active)
             BvvrWidget.updateAll(this)
             finishService()
-            return
+            return false
         }
         val hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
         if (!hasMic) {
-            toast(R.string.err_mic_permission)
+            if (auto) AutoRecord.notifyFailure(this, ScheduleKind.AUDIO, AutoFailure.PERMISSION) else toast(R.string.err_mic_permission)
             BvvrWidget.updateAll(this)
             finishService()
-            return
+            return false
         }
         if (!enterForeground()) {
             // e.g. Android 14+ refused a microphone service started from the background.
-            if (fromSchedule) ScheduleManager.notifyStartAction(this) else toast(R.string.err_start)
+            if (auto) AutoRecord.notifyFailure(this, ScheduleKind.AUDIO, AutoFailure.START_BLOCKED) else toast(R.string.err_start)
             finishService()
-            return
+            return false
         }
 
         val dir = RecordingStorage.directory(this)
-        if (dir.usableSpace < MIN_FREE_TO_START) {
-            toast(R.string.err_no_space)
+        if (!SegmentPolicy.canStartNext(dir.usableSpace, MIN_FREE_TO_START)) {
+            if (auto || segment) AutoRecord.notifyFailure(this, ScheduleKind.AUDIO, AutoFailure.STORAGE_LOW) else toast(R.string.err_no_space)
+            publish(RecorderState())
             finishService()
-            return
+            return false
         }
 
         AudioPlayer.release() // never play while recording
@@ -173,15 +330,16 @@ class RecordingService : Service() {
                     handler.post { stopRecording(R.string.err_storage_full) }
                 }
             }
-            r.setOnErrorListener { _, _, _ -> handler.post { stopRecording(R.string.err_recording) } }
+            r.setOnErrorListener { _, _, _ -> handler.post { onRecorderError() } }
             r.prepare()
             r.start()
         } catch (e: Exception) {
             try { r.release() } catch (_: Exception) {}
             file.delete()
-            toast(R.string.err_start)
+            if (auto || segment) AutoRecord.notifyFailure(this, ScheduleKind.AUDIO, AutoFailure.START_BLOCKED) else toast(R.string.err_start)
+            publish(RecorderState())
             finishService()
-            return
+            return false
         }
 
         recorder = r
@@ -202,6 +360,23 @@ class RecordingService : Service() {
         updateNotification()
         registerInterruptionHandling()
         handler.postDelayed(storageCheck, 2000)
+        autoTrigger = trigger ?: if (segment) autoTrigger else null
+        if (options.wakeLock) {
+            acquireWakeLock()
+            handler.removeCallbacks(wakeLockRefresh)
+            handler.postDelayed(wakeLockRefresh, WAKELOCK_REFRESH_MS)
+        }
+        handler.removeCallbacks(rotateSegment)
+        if (options.continuous) handler.postDelayed(rotateSegment, SegmentPolicy.segmentMs(options.segmentMinutes))
+        if (trigger != null && !segment) AutoRecord.onAutoStarted(this, ScheduleKind.AUDIO)
+        return true
+    }
+
+    /** MediaRecorder error: with continuous recording, restart in a new file (limited); else stop and save. */
+    private fun onRecorderError() {
+        if (recorder == null) return
+        val retry = options.continuous && restartLimiter.tryAcquire(SystemClock.elapsedRealtime())
+        stopRecording(R.string.err_recording, next = retry)
     }
 
     // ---------------------------------------------------------------- pause / resume
@@ -238,7 +413,8 @@ class RecordingService : Service() {
 
     // ---------------------------------------------------------------- stop & save
 
-    private fun stopRecording(@StringRes message: Int) {
+    /** Stops and saves. [next] = continuous recording: start the next segment right away (same service, no new foreground start). */
+    private fun stopRecording(@StringRes message: Int, next: Boolean = false) {
         val r = recorder
         if (r == null) {
             finishService()
@@ -246,6 +422,7 @@ class RecordingService : Service() {
         }
         recorder = null
         handler.removeCallbacks(storageCheck)
+        handler.removeCallbacks(rotateSegment)
         unregisterInterruptionHandling()
 
         val elapsed = RecorderController.state.value.elapsedMs()
@@ -264,15 +441,18 @@ class RecordingService : Service() {
         currentFile = null
         draft = null
         insertedId = null
-        publish(RecorderState())
 
         if (file != null && entity != null && idDeferred != null) {
             app.appScope.launch {
                 val id = idDeferred.await()
                 val saved = withContext(Dispatchers.IO) { finalize(id, entity, file, end, elapsed, stoppedCleanly) }
-                toast(if (saved) message else R.string.err_not_saved)
+                if (!next || !saved) toast(if (saved) message else R.string.err_not_saved)
             }
         }
+        if (next && startRecording(fromSchedule = autoTrigger != null, trigger = null, segment = true)) return
+        publish(RecorderState())
+        autoTrigger = null
+        if (!next) restartLimiter.reset()
         finishService()
     }
 
@@ -302,14 +482,28 @@ class RecordingService : Service() {
         }
     }
 
+    /** Not recording: back to the armed (idle) state, or leave the foreground and stop. */
     private fun finishService() {
         if (recorder != null) return
+        releaseWakeLock()
+        if (armed && inForeground) {
+            notify(AutoRecord.armedNotification(this, ScheduleKind.AUDIO))
+            return
+        }
+        if (armedInstance === this) armedInstance = null
+        armed = false
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        inForeground = false
+        unregisterPowerReceiver()
         stopSelf()
     }
 
     override fun onDestroy() {
         if (recorder != null) stopRecording(R.string.saved)
+        armed = false
+        if (armedInstance === this) armedInstance = null
+        releaseWakeLock()
+        unregisterPowerReceiver()
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
@@ -376,21 +570,38 @@ class RecordingService : Service() {
 
     // ---------------------------------------------------------------- notification
 
-    private fun enterForeground(): Boolean = try {
+    /**
+     * Shows the recording notification. Already in the foreground (armed, or a second command):
+     * only the notification is updated — startForeground() is not called again.
+     */
+    private fun enterForeground(): Boolean {
+        if (inForeground) {
+            notify(buildNotification())
+            return true
+        }
+        return startForegroundWith(buildNotification())
+    }
+
+    private fun startForegroundWith(n: Notification): Boolean = try {
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), type)
+        ServiceCompat.startForeground(this, NOTIFICATION_ID, n, type)
+        inForeground = true
         true
     } catch (e: Exception) {
         false
     }
 
+    private fun notify(n: Notification) {
+        try {
+            NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, n)
+        } catch (e: SecurityException) {
+            // Notifications not allowed; the service keeps running.
+        }
+    }
+
     private fun updateNotification() {
         if (recorder == null) return
-        try {
-            NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, buildNotification())
-        } catch (e: SecurityException) {
-            // Notifications not allowed; recording continues.
-        }
+        notify(buildNotification())
     }
 
     private fun buildNotification(): Notification {
@@ -442,5 +653,12 @@ class RecordingService : Service() {
         const val EXTRA_FROM_SCHEDULE = "from_schedule"
         private const val MIN_FREE_TO_START = 10L * 1024 * 1024
         private const val MIN_FREE_WHILE_RECORDING = 3L * 1024 * 1024
+        private const val WAKELOCK_TIMEOUT_MS = 2 * 60 * 60_000L
+        private const val WAKELOCK_REFRESH_MS = 60 * 60_000L
+
+        /** The running service while it is armed (in the foreground, started from a visible screen). */
+        @Volatile
+        var armedInstance: RecordingService? = null
+            private set
     }
 }

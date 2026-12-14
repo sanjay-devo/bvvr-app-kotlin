@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 1x1 video widget (pause): same black circle as the audio widget, video camera icon with a small pause symbol below. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="56dp" android:height="56dp"
+    android:viewportWidth="56" android:viewportHeight="56">
+    <path android:fillColor="@color/launcher_bg" android:strokeColor="#33FFFFFF" android:strokeWidth="1"
+        android:pathData="M28,0.5a27.5,27.5 0,1 1,0 55a27.5,27.5 0,1 1,0 -55z" />
+    <group android:translateX="14.4" android:translateY="6" android:scaleX="1.1" android:scaleY="1.1">
+        <path android:fillColor="@color/launcher_fg"
+            android:pathData="M17,10.5V7c0,-0.55 -0.45,-1 -1,-1H4c-0.55,0 -1,0.45 -1,1v10c0,0.55 0.45,1 1,1h12c0.55,0 1,-0.45 1,-1v-3.5l4,4v-11l-4,4z" />
+    </group>
+    <path android:fillColor="@color/launcher_fg" android:pathData="M23,31.5h3.6v11h-3.6zM29.4,31.5h3.6v11h-3.6z" />
+</vector>

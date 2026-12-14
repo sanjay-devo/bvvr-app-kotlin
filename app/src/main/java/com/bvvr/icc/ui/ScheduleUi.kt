@@ -16,6 +16,7 @@ import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.bvvr.icc.R
+import com.bvvr.icc.autorec.AutoRecord
 import com.bvvr.icc.databinding.ViewScheduleBinding
 import com.bvvr.icc.schedule.RepeatMode
 import com.bvvr.icc.schedule.ScheduleKind
@@ -89,6 +90,7 @@ class ScheduleUi(
     fun onResume() {
         settings = ScheduleStore.load(activity, kind)
         ScheduleManager.reschedule(activity, kind)
+        AutoRecord.sync(activity, kind, fromForeground = true) // 1.0.5: (re)arm from this visible screen
         render()
     }
 
@@ -123,6 +125,7 @@ class ScheduleUi(
         settings = new
         ScheduleStore.save(activity, new, kind)
         ScheduleManager.reschedule(activity, kind)
+        AutoRecord.sync(activity, kind, fromForeground = true) // 1.0.5: Auto start arms / disarms auto record
         render()
         if (enabling) onScheduleEnabled()
     }

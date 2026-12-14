@@ -30,6 +30,10 @@
                 android:id="@+id/schedule"
                 layout="@layout/view_schedule" />
 
+            <include
+                android:id="@+id/autorec"
+                layout="@layout/view_autorec" />
+
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -68,36 +72,39 @@
                     <TextView
                         android:id="@+id/qualitySd"
                         android:layout_width="0dp"
-                        android:layout_height="44dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="44dp"
                         android:layout_marginHorizontal="3dp"
                         android:layout_weight="1"
                         android:background="@drawable/chip_unselected"
                         android:gravity="center"
-                        android:maxLines="1"
+                        android:maxLines="2"
                         android:text="@string/quality_sd_long"
                         android:textColor="@color/text_primary"
                         android:textSize="14sp" />
                     <TextView
                         android:id="@+id/qualityHd"
                         android:layout_width="0dp"
-                        android:layout_height="44dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="44dp"
                         android:layout_marginHorizontal="3dp"
                         android:layout_weight="1"
                         android:background="@drawable/chip_unselected"
                         android:gravity="center"
-                        android:maxLines="1"
+                        android:maxLines="2"
                         android:text="@string/quality_hd_long"
                         android:textColor="@color/text_primary"
                         android:textSize="14sp" />
                     <TextView
                         android:id="@+id/qualityFhd"
                         android:layout_width="0dp"
-                        android:layout_height="44dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="44dp"
                         android:layout_marginHorizontal="3dp"
                         android:layout_weight="1"
                         android:background="@drawable/chip_unselected"
                         android:gravity="center"
-                        android:maxLines="1"
+                        android:maxLines="2"
                         android:text="@string/quality_fhd_long"
                         android:textColor="@color/text_primary"
                         android:textSize="14sp" />
@@ -120,28 +127,191 @@
                     <TextView
                         android:id="@+id/cameraBack"
                         android:layout_width="0dp"
-                        android:layout_height="44dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="44dp"
                         android:layout_marginHorizontal="3dp"
                         android:layout_weight="1"
                         android:background="@drawable/chip_unselected"
                         android:gravity="center"
-                        android:maxLines="1"
+                        android:maxLines="2"
                         android:text="@string/camera_back"
                         android:textColor="@color/text_primary"
                         android:textSize="14sp" />
                     <TextView
                         android:id="@+id/cameraFront"
                         android:layout_width="0dp"
-                        android:layout_height="44dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="44dp"
                         android:layout_marginHorizontal="3dp"
                         android:layout_weight="1"
                         android:background="@drawable/chip_unselected"
                         android:gravity="center"
-                        android:maxLines="1"
+                        android:maxLines="2"
                         android:text="@string/camera_front"
                         android:textColor="@color/text_primary"
                         android:textSize="14sp" />
                 </LinearLayout>
+                <!-- 1.0.5 -->
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/aspect_ratio"
+                    android:textColor="@color/text_primary"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="-3dp"
+                    android:layout_marginTop="10dp"
+                    android:layout_marginBottom="16dp"
+                    android:orientation="horizontal">
+                    <TextView
+                        android:id="@+id/aspect169"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginHorizontal="3dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/chip_unselected"
+                        android:gravity="center"
+                        android:maxLines="2"
+                        android:minHeight="44dp"
+                        android:paddingHorizontal="6dp"
+                        android:text="@string/aspect_16_9"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp" />
+                    <TextView
+                        android:id="@+id/aspect43"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginHorizontal="3dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/chip_unselected"
+                        android:gravity="center"
+                        android:maxLines="2"
+                        android:minHeight="44dp"
+                        android:paddingHorizontal="6dp"
+                        android:text="@string/aspect_4_3"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp" />
+                </LinearLayout>
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/orientation"
+                    android:textColor="@color/text_primary"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="-3dp"
+                    android:layout_marginTop="10dp"
+                    android:layout_marginBottom="6dp"
+                    android:orientation="horizontal">
+                    <TextView
+                        android:id="@+id/orientationAuto"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginHorizontal="3dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/chip_unselected"
+                        android:gravity="center"
+                        android:maxLines="2"
+                        android:minHeight="44dp"
+                        android:paddingHorizontal="6dp"
+                        android:text="@string/orientation_auto"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp" />
+                    <TextView
+                        android:id="@+id/orientationPortrait"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginHorizontal="3dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/chip_unselected"
+                        android:gravity="center"
+                        android:maxLines="2"
+                        android:minHeight="44dp"
+                        android:paddingHorizontal="6dp"
+                        android:text="@string/orientation_portrait"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp" />
+                    <TextView
+                        android:id="@+id/orientationLandscape"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginHorizontal="3dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/chip_unselected"
+                        android:gravity="center"
+                        android:maxLines="2"
+                        android:minHeight="44dp"
+                        android:paddingHorizontal="6dp"
+                        android:text="@string/orientation_landscape"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp" />
+                </LinearLayout>
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="16dp"
+                    android:text="@string/orientation_footnote"
+                    android:textAppearance="@style/TextAppearance.BVVR.Label"
+                    android:textSize="13sp" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/torch_default"
+                    android:textColor="@color/text_primary"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="-3dp"
+                    android:layout_marginTop="10dp"
+                    android:layout_marginBottom="6dp"
+                    android:orientation="horizontal">
+                    <TextView
+                        android:id="@+id/torchOff"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginHorizontal="3dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/chip_unselected"
+                        android:gravity="center"
+                        android:maxLines="2"
+                        android:minHeight="44dp"
+                        android:paddingHorizontal="6dp"
+                        android:text="@string/setting_off"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp" />
+                    <TextView
+                        android:id="@+id/torchOn"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginHorizontal="3dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/chip_unselected"
+                        android:gravity="center"
+                        android:maxLines="2"
+                        android:minHeight="44dp"
+                        android:paddingHorizontal="6dp"
+                        android:text="@string/setting_on"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp" />
+                </LinearLayout>
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="16dp"
+                    android:text="@string/torch_default_footnote"
+                    android:textAppearance="@style/TextAppearance.BVVR.Label"
+                    android:textSize="13sp" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 

@@ -97,6 +97,35 @@ object ScheduleMath {
         }
         return null
     }
+
+    /** Most recent time (epoch ms) at or before [now] at [minutes] on a selected day, within the last 8 days. */
+    fun previous(now: Long, minutes: Int, days: Int, calendar: Calendar = Calendar.getInstance()): Long? {
+        if (days and ALL_DAYS == 0) return null
+        val m = minutes.coerceIn(0, 24 * 60 - 1)
+        val day = calendar.clone() as Calendar
+        day.timeInMillis = now
+        for (i in 0..7) {
+            val candidate = calendar.clone() as Calendar
+            candidate.clear()
+            candidate.set(day.get(Calendar.YEAR), day.get(Calendar.MONTH), day.get(Calendar.DAY_OF_MONTH), m / 60, m % 60, 0)
+            val at = candidate.timeInMillis
+            if (at <= now && isSelected(days, dayIndex(day.get(Calendar.DAY_OF_WEEK)))) return at
+            day.add(Calendar.DAY_OF_MONTH, -1)
+        }
+        return null
+    }
+
+    /**
+     * True when a schedule window is in progress: Auto start and Auto stop are both on, the last start
+     * time has passed and the Auto stop that follows it (on a selected day, as armed) has not happened yet.
+     * Used by "Start on system events" to resume a window after boot / update / clock changes.
+     */
+    fun isInWindow(now: Long, s: ScheduleSettings, calendar: Calendar = Calendar.getInstance()): Boolean {
+        if (!s.startEnabled || !s.stopEnabled) return false
+        val lastStart = previous(now, s.startMinutes, s.days, calendar) ?: return false
+        val stopAfterStart = next(lastStart, s.stopMinutes, s.days, calendar) ?: return false
+        return now < stopAfterStart
+    }
 }
 
 /** Local persistence (SharedPreferences); survives app restarts and updates. */

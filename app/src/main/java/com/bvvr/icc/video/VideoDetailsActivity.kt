@@ -4,7 +4,12 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.graphics.BitmapFactory
+import android.graphics.Rect
 import android.os.Bundle
+import android.view.GestureDetector
+import android.view.MotionEvent
+import android.view.inputmethod.InputMethodManager
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
@@ -38,12 +43,19 @@ import com.bvvr.icc.util.FileNames
 import com.bvvr.icc.util.Format
 import com.bvvr.icc.util.applySystemInsets
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.bvvr.icc.data.VideoStorage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 
-/** Video details: playback, information, editable name, notes (autosave), Rename / Share / Delete. */
+/**
+ * Video details: playback, information, editable name, notes (autosave), Rename / Share / Delete.
+ * 1.0.5: swipe left / right for the next (older) / previous (newer) video, exactly like Audio Details.
+ */
 class VideoDetailsActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityVideoDetailsBinding
@@ -55,10 +67,14 @@ class VideoDetailsActivity : AppCompatActivity() {
     private var deleting = false
     private var resumePosition = 0L
 
-    private var noteLoaded = false
+    // Note state: which video the field shows, and the last text persisted for it.
+    private var noteForId: Long = -1
     private var savedNote = ""
     private var settingNoteText = false
     private var autosaveJob: Job? = null
+    private var posterForPath: String? = null
+
+    private lateinit var swipeDetector: GestureDetector
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -84,6 +100,7 @@ class VideoDetailsActivity : AppCompatActivity() {
 
         binding.btnPlayPause.setOnClickListener { togglePlayback() }
         binding.playerView.setOnClickListener { togglePlayback() }
+        binding.videoPoster.setOnClickListener { togglePlayback() }
         binding.btnRewind.setOnClickListener { skip(-SKIP_MS) }
         binding.btnForward.setOnClickListener { skip(SKIP_MS) }
         binding.seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -97,6 +114,7 @@ class VideoDetailsActivity : AppCompatActivity() {
             }
         })
         binding.noteInput.doAfterTextChanged { onNoteEdited() }
+        setupSwipe()
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -152,6 +170,7 @@ class VideoDetailsActivity : AppCompatActivity() {
             if (video != null && !deleting) finish()
             return
         }
+        if (v.id != viewModel.id) return // stale emission while switching videos
         video = v
         val missing = !File(v.filePath).exists()
         binding.toolbar.title = FileNames.displayName(v.fileName)
@@ -164,13 +183,16 @@ class VideoDetailsActivity : AppCompatActivity() {
         binding.infoFormat.text = getString(R.string.video_format)
         binding.infoResolution.text = Format.resolution(v.width, v.height)
 
-        if (!noteLoaded) {
-            noteLoaded = true
+        // Load the note only when a different video is shown, so typing is never overwritten.
+        if (noteForId != v.id) {
+            noteForId = v.id
             savedNote = v.note
             settingNoteText = true
             binding.noteInput.setText(v.note)
             settingNoteText = false
+            binding.noteLayout.helperText = null
         }
+        loadPoster(v.filePath, missing)
         // A rename changes the path: reload the player at the same position.
         if (loadedPath != null && loadedPath != v.filePath) {
             resumePosition = player?.currentPosition ?: 0L
@@ -198,6 +220,26 @@ class VideoDetailsActivity : AppCompatActivity() {
         val playing = p?.isPlaying == true
         binding.btnPlayPause.setText(if (playing) R.string.pause else R.string.play)
         binding.btnPlayPause.setIconResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+        // Poster (a real frame, not the often-black first frame) until playback starts or the user seeks.
+        val atStart = (p?.currentPosition ?: resumePosition) < 150
+        val showPoster = !playing && atStart && binding.videoPoster.drawable != null
+        binding.videoPoster.visibility = if (showPoster) View.VISIBLE else View.GONE
+    }
+
+    private fun loadPoster(path: String, missing: Boolean) {
+        if (posterForPath == path) return
+        posterForPath = path
+        binding.videoPoster.setImageDrawable(null)
+        if (missing) return
+        lifecycleScope.launch {
+            val bmp = withContext(Dispatchers.IO) {
+                VideoStorage.thumbnail(this@VideoDetailsActivity, path, maxSize = 960)?.let { BitmapFactory.decodeFile(it.absolutePath) }
+            }
+            if (posterForPath == path && bmp != null) {
+                binding.videoPoster.setImageBitmap(bmp)
+                renderProgress()
+            }
+        }
     }
 
     // ---------------------------------------------------------------- playback
@@ -268,32 +310,110 @@ class VideoDetailsActivity : AppCompatActivity() {
     private fun currentNote() = binding.noteInput.text?.toString().orEmpty()
 
     private fun onNoteEdited() {
-        if (settingNoteText || !noteLoaded) return
+        if (settingNoteText || noteForId < 0) return
         val dirty = currentNote() != savedNote
         if (dirty) binding.noteLayout.helperText = null
         autosaveJob?.cancel()
         if (!dirty) return
+        val id = noteForId
         autosaveJob = lifecycleScope.launch {
             delay(AUTOSAVE_DELAY_MS)
-            saveNoteNow()
+            if (id == noteForId) saveNoteNow()
         }
     }
 
     private fun saveNoteNow() {
+        autosaveJob?.cancel()
+        val id = noteForId
+        if (id < 0) return
         val note = currentNote()
         if (note != savedNote && !deleting) {
-            viewModel.saveNote(note)
+            viewModel.saveNote(id, note)
             savedNote = note
         }
         binding.noteLayout.helperText = getString(R.string.note_autosaved)
     }
 
+    /** Persists any unsaved text immediately (screen closing or switching video). */
     private fun flushNote() {
         autosaveJob?.cancel()
-        if (noteLoaded && !deleting && currentNote() != savedNote) {
-            viewModel.saveNote(currentNote())
+        if (noteForId >= 0 && !deleting && currentNote() != savedNote) {
+            viewModel.saveNote(noteForId, currentNote())
             savedNote = currentNote()
         }
+    }
+
+    private fun hideKeyboard() {
+        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(binding.noteInput.windowToken, 0)
+    }
+
+    // ---------------------------------------------------------------- swipe navigation (same as Audio Details)
+
+    private fun setupSwipe() {
+        val minDistance = 80 * resources.displayMetrics.density
+        val minVelocity = 600 * resources.displayMetrics.density
+        swipeDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent) = false
+            override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
+                val start = e1 ?: return false
+                val dx = e2.x - start.x
+                val dy = e2.y - start.y
+                if (abs(dx) < minDistance || abs(dx) < abs(dy) * 1.5f || abs(velocityX) < minVelocity) return false
+                // Swipe left = next video, swipe right = previous video.
+                navigate(if (dx < 0) 1 else -1)
+                return true
+            }
+        })
+    }
+
+    private var swipeBlocked = false
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            // Never treat a drag on the progress bar as a page swipe.
+            val r = Rect()
+            swipeBlocked = binding.seekBar.getGlobalVisibleRect(r) && r.contains(ev.rawX.toInt(), ev.rawY.toInt())
+        }
+        if (!swipeBlocked && ::swipeDetector.isInitialized && swipeDetector.onTouchEvent(ev)) {
+            val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
+            super.dispatchTouchEvent(cancel)
+            cancel.recycle()
+            return true
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    private fun navigate(direction: Int) {
+        if (!viewModel.hasNeighbour(direction)) {
+            Toast.makeText(
+                this, if (direction > 0) R.string.no_older_video else R.string.no_newer_video, Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+        flushNote()
+        userSeeking = false
+        hideKeyboard()
+        binding.noteInput.clearFocus()
+
+        val content = binding.scroll
+        val width = content.width.toFloat().coerceAtLeast(1f)
+        val out = if (direction > 0) -width * 0.25f else width * 0.25f
+        content.animate().translationX(out).alpha(0f).setDuration(120).withEndAction {
+            if (!viewModel.move(direction)) {
+                content.translationX = 0f
+                content.alpha = 1f
+                return@withEndAction
+            }
+            // New video: stop and drop the old player; the next render loads the new file.
+            releasePlayer()
+            resumePosition = 0L
+            video = null
+            posterForPath = null
+            binding.videoPoster.setImageDrawable(null)
+            content.scrollTo(0, 0)
+            content.translationX = -out
+            content.animate().translationX(0f).alpha(1f).setDuration(160).start()
+        }.start()
     }
 
     // ---------------------------------------------------------------- actions
@@ -359,6 +479,7 @@ class VideoDetailsActivity : AppCompatActivity() {
             .setPositiveButton(R.string.delete) { _, _ ->
                 deleting = true
                 autosaveJob?.cancel()
+                noteForId = -1 // nothing left to save for a deleted video
                 releasePlayer()
                 lifecycleScope.launch {
                     if (viewModel.delete()) {
@@ -366,6 +487,7 @@ class VideoDetailsActivity : AppCompatActivity() {
                         finish()
                     } else {
                         deleting = false
+                        noteForId = v.id
                         Toast.makeText(this@VideoDetailsActivity, R.string.video_delete_failed, Toast.LENGTH_SHORT).show()
                     }
                 }

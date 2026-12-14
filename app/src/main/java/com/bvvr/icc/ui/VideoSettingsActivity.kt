@@ -8,21 +8,30 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.bvvr.icc.R
+import com.bvvr.icc.autorec.AutoRecord
 import com.bvvr.icc.databinding.ActivityVideoSettingsBinding
 import com.bvvr.icc.schedule.ScheduleKind
 import com.bvvr.icc.util.applySystemInsets
+import com.bvvr.icc.video.VideoAspect
+import com.bvvr.icc.video.VideoOrientation
 import com.bvvr.icc.video.VideoPrefs
 import com.bvvr.icc.video.VideoQuality
 import com.bvvr.icc.video.VideoRecorderController
 
-/** Video settings: Auto start / Auto stop with days (same engine as audio), quality, default camera. */
+/**
+ * Video settings: Auto start / Auto stop with days (same engine as audio), default quality, camera,
+ * aspect ratio, orientation and torch (1.0.5). Saved locally; applied when the camera opens and to
+ * recordings started from the widget or a schedule notification.
+ */
 class VideoSettingsActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityVideoSettingsBinding
     private lateinit var scheduleUi: ScheduleUi
+    private lateinit var autoRecUi: AutoRecUi
 
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         scheduleUi.render()
+        AutoRecord.sync(this, ScheduleKind.VIDEO, fromForeground = true) // arm now that access may be granted
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -43,6 +52,13 @@ class VideoSettingsActivity : AppCompatActivity() {
             requiredPermissions = { listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO) },
             permissionLauncher = permissions,
         )
+        autoRecUi = AutoRecUi(
+            activity = this,
+            b = binding.autorec,
+            kind = ScheduleKind.VIDEO,
+            requiredPermissions = { listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO) },
+            permissionLauncher = permissions,
+        )
 
         mapOf(binding.qualitySd to VideoQuality.SD, binding.qualityHd to VideoQuality.HD, binding.qualityFhd to VideoQuality.FHD)
             .forEach { (v, q) ->
@@ -55,6 +71,24 @@ class VideoSettingsActivity : AppCompatActivity() {
                     }
                 }
             }
+        mapOf(binding.aspect169 to VideoAspect.RATIO_16_9, binding.aspect43 to VideoAspect.RATIO_4_3)
+            .forEach { (v, a) ->
+                v.setOnClickListener {
+                    if (VideoRecorderController.state.value.isActive) {
+                        android.widget.Toast.makeText(this, R.string.aspect_while_recording, android.widget.Toast.LENGTH_SHORT).show()
+                    } else {
+                        VideoPrefs.setAspect(this, a)
+                        renderRecording()
+                    }
+                }
+            }
+        mapOf(
+            binding.orientationAuto to VideoOrientation.AUTO,
+            binding.orientationPortrait to VideoOrientation.PORTRAIT,
+            binding.orientationLandscape to VideoOrientation.LANDSCAPE,
+        ).forEach { (v, o) -> v.setOnClickListener { VideoPrefs.setOrientation(this, o); renderRecording() } }
+        binding.torchOff.setOnClickListener { VideoPrefs.setTorch(this, false); renderRecording() }
+        binding.torchOn.setOnClickListener { VideoPrefs.setTorch(this, true); renderRecording() }
         binding.cameraBack.setOnClickListener { VideoPrefs.setFront(this, false); renderRecording() }
         binding.cameraFront.setOnClickListener { VideoPrefs.setFront(this, true); renderRecording() }
         renderRecording()
@@ -63,17 +97,24 @@ class VideoSettingsActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         scheduleUi.onResume()
+        autoRecUi.onResume()
         renderRecording()
     }
 
     private fun renderRecording() {
-        val q = VideoPrefs.quality(this)
-        chip(binding.qualitySd, q == VideoQuality.SD)
-        chip(binding.qualityHd, q == VideoQuality.HD)
-        chip(binding.qualityFhd, q == VideoQuality.FHD)
-        val front = VideoPrefs.front(this)
-        chip(binding.cameraBack, !front)
-        chip(binding.cameraFront, front)
+        val s = VideoPrefs.read(this)
+        chip(binding.qualitySd, s.quality == VideoQuality.SD)
+        chip(binding.qualityHd, s.quality == VideoQuality.HD)
+        chip(binding.qualityFhd, s.quality == VideoQuality.FHD)
+        chip(binding.cameraBack, !s.front)
+        chip(binding.cameraFront, s.front)
+        chip(binding.aspect169, s.aspect == VideoAspect.RATIO_16_9)
+        chip(binding.aspect43, s.aspect == VideoAspect.RATIO_4_3)
+        chip(binding.orientationAuto, s.orientation == VideoOrientation.AUTO)
+        chip(binding.orientationPortrait, s.orientation == VideoOrientation.PORTRAIT)
+        chip(binding.orientationLandscape, s.orientation == VideoOrientation.LANDSCAPE)
+        chip(binding.torchOff, !s.torch)
+        chip(binding.torchOn, s.torch)
     }
 
     private fun chip(v: TextView, selected: Boolean) {

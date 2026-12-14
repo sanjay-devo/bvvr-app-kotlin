@@ -120,3 +120,39 @@ Android does not allow recording to continue after a force-stop, when the system
 - Background video recording on Back, app switch, screen lock and swipe from Recents; preview re-attach while recording; camera disconnect and low-storage handling; OEM battery-optimisation behaviour (some vendors kill foreground services).
 - Room migration on a device with existing 1.0.3 data (only verified against the exported schema).
 - Video playback, thumbnails, rename/share/delete, and the light/dark appearance of the new screens.
+
+## 1.0.5 (2026-12-14)
+
+### Video
+- **1x1 video widget** (tap to start / stop video). Taps go through an invisible trampoline activity so the camera foreground service is started while BVVR is visible, as Android 14+ requires. The old 3x2 widget was removed.
+- **Torch** button on the camera screen (only when the camera has a flash) and a default torch setting.
+- **Aspect ratio** 16:9 / 4:3 and **orientation** Auto / Portrait / Landscape (fixed per file at start), landscape camera layout.
+- **Video Settings** rows: default quality, camera, aspect ratio, orientation, torch.
+- Video details: swipe left/right between videos; thumbnail fix. Home: removed redundant text, button-row fix.
+
+### Armed auto record (Audio and Video)
+Root cause of the 1.0.4 "tap the notification" fallback: from Android 11 a foreground service started while BVVR is in the background gets no microphone/camera access, and Android 14+ refuses to start such a service from the background at all. 1.0.5 does not bypass this; it uses the allowed pattern:
+- When you switch on **Auto start** (or **Start when charging**) on a visible settings screen, BVVR starts its recording service right away in an idle **armed** state: a foreground service of type `microphone` (audio) or `camera|microphone` (video) with a silent, low-priority "Auto record armed — Next at HH:MM" notification. While armed and idle it holds **no microphone, no open camera and no wake lock** (video: no CameraX use cases are bound until a recording starts; the camera is unbound again after every recording when no camera screen is showing).
+- Because it was started from the foreground it keeps while-in-use access. When the alarm fires, the receiver hands the start to the running service in-process (no new service start, no repeated `startForeground`) and it records directly — app closed, screen off, Doze. Auto stop stops it and the service returns to armed.
+- If the armed service is not running (reboot, app update, force-stop, killed by the system/OEM battery saver), Android 11+ cannot start recording in the background: BVVR posts a clear notification (**Start** to record now / tap to re-arm) instead of pretending. Opening BVVR or a settings screen re-arms automatically. On Android 8–10 the service is re-armed / started directly.
+- Clear failure notifications: not armed, microphone/camera permission missing, microphone busy (audio and video share it — one recording at a time), camera in use / unavailable (video, incl. a 15 s start timeout), storage low, start blocked by Android.
+
+### Auto record options (separate for Audio and Video, Settings → Auto record)
+| Option (key) | Real behaviour |
+|---|---|
+| Start after phone restart (`autoRecBootStart`) | Android 8–10: starts recording after boot. Android 11+: Android does not allow it (14+ forbids mic/camera services from `BOOT_COMPLETED`), so a notification with **Start** is posted. |
+| Keep CPU awake while recording (`autoRecServiceWakeLock`) | Partial wake lock only while a recording runs (2 h timeout, refreshed hourly); released when it stops. Never while armed/idle. |
+| Resume on system events (`autoRecStartOnSystemEvents`) | After boot, app update, time or time-zone change: if Auto start and Auto stop are both on and the window is in progress (start passed, its stop not reached), auto-start. Records directly when armed (e.g. clock change) or on Android ≤10; otherwise the Start notification. |
+| Start when charging (`autoRecPowerStart`) | Starts when the charger is connected. Charger broadcasts only reach a running app on Android 8+, so this keeps auto record armed. |
+| Stop when unplugged (`autoRecPowerStop`) | Stops and saves when the charger is disconnected (while BVVR's service runs). |
+| Open BVVR when auto record starts (`launchActivityOnAutoRecStart`) | Brings BVVR forward if it is already visible; otherwise Android blocks background activity starts, so a high-priority tap-to-open notification is shown. |
+| Continuous recording (`continuousRecording`) + segment 15/30/60 min | Saves a new file every segment and keeps going in the same armed service; restarts after a recoverable recorder/camera error (max 3 per 10 min); not restarted after a manual/Auto stop, low storage or camera taken by another app. There is a short gap (well under a second for audio, about a second for video) at each split. |
+
+New permission: `WAKE_LOCK` (normal). No existing setting, schedule, file or database row changes; Room stays at version 2 with no destructive migration.
+
+### Tested / Not tested (1.0.5)
+**Tested (build machine, no device):** signed release build (R8), `apksigner` certificate check (same key as 1.0.0–1.0.4). Unit tests and lint: see below (run after the push).
+
+**Not tested on a device or emulator:** everything at runtime — armed-service retention of mic/camera access on Android 11/14/15/16, scheduled starts with the app closed / screen off / Doze, OEM battery savers killing the armed service, boot / update / clock-change behaviour, charger start/stop, continuous segment rotation and error restart, wake lock, camera-in-use and low-storage notifications, the new widget, torch, aspect/orientation output, details swipe, and the new settings section's look in light/dark.
+
+Release: `release/1.0.5/BVVR-1.0.5.apk`, checksum in `release/1.0.5/SHA256SUMS.txt`.

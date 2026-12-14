@@ -29,6 +29,10 @@
             <include
                 android:id="@+id/schedule"
                 layout="@layout/view_schedule" />
+
+            <include
+                android:id="@+id/autorec"
+                layout="@layout/view_autorec" />
         </LinearLayout>
     </androidx.core.widget.NestedScrollView>
 </LinearLayout>

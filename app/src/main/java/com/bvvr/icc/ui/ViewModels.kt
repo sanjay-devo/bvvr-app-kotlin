@@ -11,6 +11,7 @@ import com.bvvr.icc.BvvrApp
 import com.bvvr.icc.data.RecordingEntity
 import com.bvvr.icc.data.RecordingRepository
 import com.bvvr.icc.data.RenameResult
+import com.bvvr.icc.util.Neighbours
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.flatMapLatest
@@ -56,19 +57,12 @@ class DetailsViewModel(
 
     /** +1 = next (older), -1 = previous (newer). Returns false when there is no recording that way. */
     fun move(direction: Int): Boolean {
-        val list = all.value
-        val index = list.indexOfFirst { it.id == id }
-        if (index < 0) return false
-        val target = list.getOrNull(index + direction) ?: return false
-        savedState[KEY_CURRENT] = target.id
+        val target = Neighbours.target(all.value.map { it.id }, id, direction) ?: return false
+        savedState[KEY_CURRENT] = target
         return true
     }
 
-    fun hasNeighbour(direction: Int): Boolean {
-        val list = all.value
-        val index = list.indexOfFirst { it.id == id }
-        return index >= 0 && list.getOrNull(index + direction) != null
-    }
+    fun hasNeighbour(direction: Int): Boolean = Neighbours.target(all.value.map { it.id }, id, direction) != null
 
     suspend fun rename(name: String): RenameResult = repository.rename(id, name)
     suspend fun delete(): Boolean = repository.delete(id)

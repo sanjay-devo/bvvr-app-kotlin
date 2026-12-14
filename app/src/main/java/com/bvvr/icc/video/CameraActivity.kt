@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
@@ -53,7 +54,7 @@ class CameraActivity : AppCompatActivity() {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             val s = (binder as? VideoRecordingService.LocalBinder)?.service ?: return
             service = s
-            s.attachPreview(binding.previewView.surfaceProvider)
+            s.attachPreview(binding.previewView.surfaceProvider, displayRotation())
             render(VideoRecorderController.state.value)
             maybeAutoRecord()
         }
@@ -75,14 +76,21 @@ class CameraActivity : AppCompatActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        // 1.0.5: Orientation setting — Auto follows the phone (respecting rotation lock), or fixed.
+        requestedOrientation = VideoRotation.screenOrientation(VideoPrefs.orientation(this))
         binding = ActivityCameraBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
         // Full-bleed preview; only the controls are kept clear of system bars and cutouts.
+        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             binding.topBar.updatePadding(top = bars.top + dp(8), left = bars.left + dp(12), right = bars.right + dp(12))
-            binding.bottomBar.updatePadding(bottom = bars.bottom + dp(24), left = bars.left, right = bars.right)
+            if (landscape) {
+                binding.bottomBar.updatePadding(top = bars.top, bottom = bars.bottom, left = dp(20), right = bars.right + dp(20))
+            } else {
+                binding.bottomBar.updatePadding(bottom = bars.bottom + dp(24), left = bars.left, right = bars.right)
+            }
             insets
         }
 
@@ -94,6 +102,20 @@ class CameraActivity : AppCompatActivity() {
             val s = service ?: return@setOnClickListener
             if (!s.flipCamera()) toast(R.string.flip_while_recording)
         }
+        binding.btnTorch.setOnClickListener {
+            val s = service ?: return@setOnClickListener
+            s.setTorch(!VideoRecorderController.state.value.torch) // allowed while recording
+        }
+        mapOf(binding.aspect169 to VideoAspect.RATIO_16_9, binding.aspect43 to VideoAspect.RATIO_4_3)
+            .forEach { (view, a) ->
+                view.setOnClickListener {
+                    val s = service
+                    if (VideoRecorderController.state.value.isActive) toast(R.string.aspect_while_recording)
+                    else if (s == null) VideoPrefs.setAspect(this, a).also { renderAspect(a) }
+                    else if (!s.setAspect(a)) toast(R.string.aspect_while_recording)
+                }
+                view.contentDescription = getString(R.string.aspect_content_description, a.label)
+            }
         binding.btnGallery.setOnClickListener { startActivity(Intent(this, VideoRecordingsActivity::class.java)) }
         mapOf(binding.qualitySd to VideoQuality.SD, binding.qualityHd to VideoQuality.HD, binding.qualityFhd to VideoQuality.FHD)
             .forEach { (view, q) ->
@@ -113,6 +135,7 @@ class CameraActivity : AppCompatActivity() {
         if (!hasCamera() || !hasMic()) requestPermissions()
         updatePermissionUi()
         renderQuality(VideoPrefs.quality(this))
+        renderAspect(VideoPrefs.aspect(this))
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -199,6 +222,13 @@ class CameraActivity : AppCompatActivity() {
     private fun render(s: VideoRecorderState) {
         val active = s.isActive
         binding.qualityGroup.visibility = if (active) View.GONE else View.VISIBLE
+        binding.aspectGroup.visibility = if (active) View.GONE else View.VISIBLE
+        // Torch: only when the active camera has a flash; can be toggled during a recording.
+        val showTorch = service != null && s.hasFlash
+        binding.btnTorch.visibility = if (showTorch) View.VISIBLE else View.GONE
+        binding.btnTorch.setImageResource(if (s.torch) R.drawable.ic_flash_on else R.drawable.ic_flash_off)
+        binding.btnTorch.isSelected = s.torch
+        binding.btnTorch.contentDescription = getString(if (s.torch) R.string.torch_turn_off else R.string.torch_turn_on)
         binding.timerPill.visibility = if (active) View.VISIBLE else View.GONE
         binding.recordInner.setBackgroundResource(if (active) R.drawable.camera_record_active else R.drawable.camera_record_idle)
         val size = dp(if (active) 34 else 62)
@@ -212,7 +242,22 @@ class CameraActivity : AppCompatActivity() {
         binding.modeLabel.visibility = if (active) View.INVISIBLE else View.VISIBLE
         // Until the service is connected, show the saved preference rather than the default state.
         renderQuality(if (service != null || active) s.quality else VideoPrefs.quality(this))
+        renderAspect(if (service != null || active) s.aspect else VideoPrefs.aspect(this))
     }
+
+    private fun renderAspect(a: VideoAspect) {
+        listOf(binding.aspect169 to VideoAspect.RATIO_16_9, binding.aspect43 to VideoAspect.RATIO_4_3)
+            .forEach { (v: TextView, value) ->
+                val on = value == a
+                v.setBackgroundResource(if (on) R.drawable.camera_chip_selected else 0)
+                v.setTextColor(if (on) 0xFF0D0D0D.toInt() else 0xFFFFFFFF.toInt())
+                v.isSelected = on
+            }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun displayRotation(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display?.rotation ?: 0 else windowManager.defaultDisplay.rotation
 
     private fun renderQuality(q: VideoQuality) {
         listOf(binding.qualitySd to VideoQuality.SD, binding.qualityHd to VideoQuality.HD, binding.qualityFhd to VideoQuality.FHD)

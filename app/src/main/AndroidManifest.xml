@@ -18,6 +18,8 @@
     <!-- Audio schedules (auto start / auto stop) -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- 1.0.5: optional "Keep CPU awake while recording" (partial wake lock, only during a recording) -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Merged in by Media3 for streaming; BVVR only plays local files and has no network access. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
 
@@ -89,6 +91,7 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="android.intent.action.TIME_SET" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
@@ -108,18 +111,6 @@
             android:foregroundServiceType="camera|microphone"
             android:stopWithTask="false" />
 
-        <receiver
-            android:name=".widget.BvvrWidgetProvider"
-            android:exported="true"
-            android:label="@string/app_name">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/bvvr_widget_info" />
-        </receiver>
-
         <service
             android:name=".player.PlaybackService"
             android:exported="false"
@@ -136,6 +127,37 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/bvvr_widget_icon_info" />
         </receiver>
+
+        <!-- 1.0.5: 1x1 video widget. Taps go through an invisible trampoline activity so the camera
+             foreground service is started while BVVR is visible (required on Android 14+). -->
+        <receiver
+            android:name=".widget.VideoWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_video_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/bvvr_widget_video_info" />
+        </receiver>
+
+        <activity
+            android:name=".widget.VideoWidgetActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.BVVR.Trampoline" />
+
+        <!-- 1.0.5: invisible screen opened from an Auto record notification (re-arm / Start), so the
+             armed foreground service is (re)started while BVVR is visible, as Android 11-16 require. -->
+        <activity
+            android:name=".autorec.AutoRecordActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.BVVR.Trampoline" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

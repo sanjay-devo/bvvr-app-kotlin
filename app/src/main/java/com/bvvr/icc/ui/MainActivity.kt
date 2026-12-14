@@ -24,6 +24,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.bvvr.icc.R
+import com.bvvr.icc.autorec.AutoRecord
 import com.bvvr.icc.data.RecordingEntity
 import com.bvvr.icc.databinding.ActivityMainBinding
 import com.bvvr.icc.databinding.ItemRecentBinding
@@ -181,6 +182,8 @@ class MainActivity : AppCompatActivity() {
         // Re-check every time the app returns to the foreground (e.g. back from Settings).
         updatePermissionUi()
         BvvrWidget.updateAll(this) // reflect permission changes on the widget
+        // 1.0.5: BVVR is visible — re-arm auto record if Android stopped it (reboot, update, killed).
+        AutoRecord.syncAll(this, fromForeground = true)
     }
 
     // ---------------------------------------------------------------- permissions
@@ -229,6 +232,7 @@ class MainActivity : AppCompatActivity() {
         val active = state.isActive
         binding.btnStart.visibility = if (active) View.GONE else View.VISIBLE
         binding.controlsRow.visibility = if (active) View.VISIBLE else View.GONE
+        if (active) com.bvvr.icc.util.ButtonRow.fit(binding.controlsRow) // single-line, equal-height buttons
         binding.timer.text = Format.timer(state.elapsedMs())
 
         val statusRes = when (state.status) {

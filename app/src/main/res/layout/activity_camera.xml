@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Camera screen, laid out like the default Android camera app: full-bleed preview, quality
-     selector / timer at the top, gallery thumbnail · record · flip at the bottom. Video mode only.
+<!-- Camera screen (portrait), laid out like the default Android camera app: full-bleed preview, quality /
+     aspect ratio / torch / timer at the top, gallery thumbnail · record · flip at the bottom. Video mode only.
      Always dark (camera UI), independent of the app's Light/Dark theme. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
@@ -10,41 +10,48 @@
     android:background="#FF000000"
     android:keepScreenOn="true">
 
+    <!-- fitCenter: the preview shows exactly the frame that is recorded (16:9 or 4:3). -->
     <androidx.camera.view.PreviewView
         android:id="@+id/previewView"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:contentDescription="@string/camera_preview"
-        app:scaleType="fillCenter" />
+        app:scaleType="fitCenter" />
 
     <!-- Top bar -->
-    <FrameLayout
+    <LinearLayout
         android:id="@+id/topBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="top"
+        android:layout_marginEnd="0dp"
+        android:orientation="vertical"
         android:paddingHorizontal="12dp"
         android:paddingVertical="8dp">
 
-        <ImageButton
-            android:id="@+id/btnClose"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:layout_gravity="start|center_vertical"
-            android:background="@drawable/camera_control_bg"
-            android:contentDescription="@string/close_camera"
-            android:src="@drawable/ic_arrow_back"
-            app:tint="#FFFFFFFF" />
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
 
-        <LinearLayout
-            android:id="@+id/qualityGroup"
-            android:layout_width="wrap_content"
-            android:layout_height="48dp"
-            android:layout_gravity="center"
-            android:background="@drawable/camera_pill_bg"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingHorizontal="4dp">
+            <ImageButton
+                android:id="@+id/btnClose"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_gravity="start|center_vertical"
+                android:background="@drawable/camera_control_bg"
+                android:contentDescription="@string/close_camera"
+                android:src="@drawable/ic_arrow_back"
+                app:tint="#FFFFFFFF" />
+
+            <LinearLayout
+                android:id="@+id/qualityGroup"
+                android:layout_width="wrap_content"
+                android:layout_height="48dp"
+                android:layout_gravity="center"
+                android:background="@drawable/camera_pill_bg"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="4dp">
 
             <TextView
                 android:id="@+id/qualitySd"
@@ -57,7 +64,6 @@
                 android:textColor="#FFFFFFFF"
                 android:textSize="14sp"
                 android:textStyle="bold" />
-
             <TextView
                 android:id="@+id/qualityHd"
                 android:layout_width="wrap_content"
@@ -69,7 +75,6 @@
                 android:textColor="#FFFFFFFF"
                 android:textSize="14sp"
                 android:textStyle="bold" />
-
             <TextView
                 android:id="@+id/qualityFhd"
                 android:layout_width="wrap_content"
@@ -81,37 +86,86 @@
                 android:textColor="#FFFFFFFF"
                 android:textSize="14sp"
                 android:textStyle="bold" />
-        </LinearLayout>
+            </LinearLayout>
 
+            <LinearLayout
+                android:id="@+id/timerPill"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_gravity="center"
+                android:background="@drawable/camera_pill_bg"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="16dp"
+                android:visibility="gone">
+
+                <View
+                    android:id="@+id/timerDot"
+                    android:layout_width="10dp"
+                    android:layout_height="10dp"
+                    android:background="@drawable/camera_record_idle" />
+
+                <TextView
+                    android:id="@+id/timerText"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:fontFeatureSettings="tnum"
+                    android:text="00:00:00"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <!-- Torch: shown only when the active camera has a flash. -->
+            <ImageButton
+                android:id="@+id/btnTorch"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_gravity="end|center_vertical"
+                android:background="@drawable/camera_control_bg"
+                android:contentDescription="@string/torch_turn_on"
+                android:src="@drawable/ic_flash_off"
+                android:visibility="gone"
+                app:tint="#FFFFFFFF" />
+        </FrameLayout>
+
+        <!-- Aspect ratio (hidden while recording). -->
         <LinearLayout
-            android:id="@+id/timerPill"
+            android:id="@+id/aspectGroup"
             android:layout_width="wrap_content"
             android:layout_height="40dp"
-            android:layout_gravity="center"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="8dp"
             android:background="@drawable/camera_pill_bg"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingHorizontal="16dp"
-            android:visibility="gone">
+            android:paddingHorizontal="4dp">
 
-            <View
-                android:id="@+id/timerDot"
-                android:layout_width="10dp"
-                android:layout_height="10dp"
-                android:background="@drawable/camera_record_idle" />
-
-            <TextView
-                android:id="@+id/timerText"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:fontFeatureSettings="tnum"
-                android:text="00:00:00"
-                android:textColor="#FFFFFFFF"
-                android:textSize="16sp"
-                android:textStyle="bold" />
+                <TextView
+                    android:id="@+id/aspect169"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:gravity="center"
+                    android:minWidth="48dp"
+                    android:paddingHorizontal="10dp"
+                    android:text="@string/aspect_16_9"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+                <TextView
+                    android:id="@+id/aspect43"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:gravity="center"
+                    android:minWidth="48dp"
+                    android:paddingHorizontal="10dp"
+                    android:text="@string/aspect_4_3"
+                    android:textColor="#FFFFFFFF"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
         </LinearLayout>
-    </FrameLayout>
+    </LinearLayout>
 
     <!-- Permission message -->
     <LinearLayout
@@ -175,6 +229,7 @@
             android:textStyle="bold" />
 
         <LinearLayout
+            android:id="@+id/controlsRow"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"

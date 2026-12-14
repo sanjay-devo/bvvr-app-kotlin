@@ -81,9 +81,6 @@
     <string name="no_newer_recording">This is the newest recording</string>
     <string name="no_older_recording">This is the oldest recording</string>
 
-    <string name="widget_description">Start and stop recording from your Home screen</string>
-    <string name="widget_not_recording">Not Recording</string>
-    <string name="widget_mic_needed">Microphone access needed</string>
     <string name="widget_icon_label">BVVR Quick Record</string>
     <string name="widget_icon_description">One-tap recording: tap to start, tap again to stop and save</string>
     <string name="playback_channel">Playback</string>
@@ -118,7 +115,7 @@
     <string name="schedule_today">Today, %1$s</string>
     <string name="schedule_tomorrow">Tomorrow, %1$s</string>
     <string name="schedule_one_day">Keep at least one day selected.</string>
-    <string name="schedule_footnote">Recording always shows a notification. If Android blocks the microphone from starting in the background, you get a notification with a Start Recording button instead.</string>
+    <string name="schedule_footnote">With Auto start on, BVVR keeps a quiet "Auto record armed" notification so the recording can start by itself at the set time, even with the app closed. If Android stopped BVVR (restart, update, battery saver), you get a notification to re-arm or start instead.</string>
     <string name="exact_alarm_body">Allow Alarms &amp; reminders so schedules run on time. Without it, Android may delay them.</string>
     <string name="schedule_channel">Scheduled recording</string>
     <string name="schedule_channel_desc">Asks you to start a scheduled recording</string>
@@ -136,7 +133,7 @@
     <string name="video_schedule_notif_title">Scheduled video recording</string>
     <string name="video_schedule_notif_text">Tap Start Video Recording to open the camera and begin.</string>
     <string name="video_schedule_notif_perm">Tap to open the camera and allow camera and microphone access.</string>
-    <string name="video_schedule_footnote">Android does not allow apps to start the camera in the background. At the Auto start time you get a notification with a Start Video Recording button; Auto stop ends an active video recording automatically.</string>
+    <string name="video_schedule_footnote">With Auto start on, BVVR keeps a quiet "Auto record armed" notification so video recording can start by itself at the set time (the camera stays closed until then). If Android stopped BVVR (restart, update, battery saver), you get a notification to re-arm or start instead. Auto stop ends an active video recording.</string>
 
     <!-- 1.0.4: video -->
     <string name="start_video_recording">Start Video Recording</string>
@@ -146,8 +143,6 @@
     <string name="no_videos_yet">No videos yet</string>
     <string name="no_videos_hint">Videos you record will appear here.</string>
     <string name="video_recordings">Videos</string>
-    <string name="video_page_hint">Records with the screen off or while you use other apps.</string>
-    <string name="video_page_hint_recording">Recording continues in the background. Stop it here or from the notification.</string>
     <string name="video_status_starting">Starting…</string>
     <string name="video_status_recording">Recording video</string>
     <string name="video_status_saving">Saving…</string>
@@ -203,4 +198,72 @@
     <string name="video_delete_failed">Could not delete the video.</string>
     <string name="delete_video_title">Delete video?</string>
     <string name="delete_video_message">“%1$s” and its video file will be permanently deleted.</string>
+
+    <!-- 1.0.5 -->
+    <string name="widget_video_label">BVVR Video Record</string>
+    <string name="widget_video_description">One-tap video: tap to start recording video, tap again to stop and save</string>
+    <string name="camera_short">Camera</string>
+    <string name="torch_on">Torch on</string>
+    <string name="torch_off">Torch off</string>
+    <string name="torch_turn_on">Turn torch on</string>
+    <string name="torch_turn_off">Turn torch off</string>
+    <string name="aspect_16_9">16:9</string>
+    <string name="aspect_4_3">4:3</string>
+    <string name="aspect_content_description">Aspect ratio %1$s</string>
+    <string name="aspect_while_recording">Stop recording to change the aspect ratio.</string>
+    <string name="aspect_ratio">Aspect ratio</string>
+    <string name="orientation">Orientation</string>
+    <string name="orientation_auto">Auto</string>
+    <string name="orientation_portrait">Portrait</string>
+    <string name="orientation_landscape">Landscape</string>
+    <string name="orientation_footnote">Auto follows how you hold the phone when recording starts.</string>
+    <string name="torch_default">Torch</string>
+    <string name="torch_default_footnote">Turns the torch on when recording, on cameras that have a flash (usually the back camera).</string>
+    <string name="setting_off">Off</string>
+    <string name="setting_on">On</string>
+    <string name="settings_apply_next">Applies to the next recording.</string>
+    <string name="no_newer_video">This is the newest video</string>
+    <string name="no_older_video">This is the oldest video</string>
+
+    <!-- 1.0.5: Auto record (armed foreground service) -->
+    <string name="autorec_section">Auto record</string>
+    <string name="autorec_boot">Start after phone restart</string>
+    <string name="autorec_boot_desc">Android 11 and later: a notification to start, since Android does not let apps record right after a restart.</string>
+    <string name="autorec_wakelock">Keep CPU awake while recording</string>
+    <string name="autorec_wakelock_desc">Holds a partial wake lock during recording only. Uses more battery.</string>
+    <string name="autorec_system_events">Resume on system events</string>
+    <string name="autorec_system_events_desc">After a restart, app update or clock change, resume a schedule that is in progress.</string>
+    <string name="autorec_power_start">Start when charging</string>
+    <string name="autorec_power_start_desc">Starts recording when the charger is connected. Keeps Auto record armed.</string>
+    <string name="autorec_power_stop">Stop when unplugged</string>
+    <string name="autorec_power_stop_desc">Stops and saves when the charger is disconnected.</string>
+    <string name="autorec_launch">Open BVVR when auto record starts</string>
+    <string name="autorec_launch_desc">Brings BVVR forward if it is open; otherwise shows a tap-to-open notification.</string>
+    <string name="autorec_continuous">Continuous recording</string>
+    <string name="autorec_continuous_desc">Saves in segments and keeps going; restarts after a recoverable error.</string>
+    <string name="autorec_segment">Segment length</string>
+    <string name="autorec_segment_15">15 min</string>
+    <string name="autorec_segment_30">30 min</string>
+    <string name="autorec_segment_60">60 min</string>
+    <string name="autorec_footnote">Auto start and Start when charging keep a low-priority "Auto record armed" notification while waiting. Nothing records and no wake lock is held until a recording starts.</string>
+    <string name="autorec_armed_channel">Auto record armed</string>
+    <string name="autorec_armed_channel_desc">Shown while BVVR waits to start a scheduled or charger recording</string>
+    <string name="autorec_armed_audio">Audio auto record armed</string>
+    <string name="autorec_armed_video">Video auto record armed</string>
+    <string name="autorec_next_at">Next at %1$s</string>
+    <string name="autorec_or_charging">or when charging</string>
+    <string name="autorec_on_charging">Starts when the charger is connected</string>
+    <string name="autorec_waiting">Waiting</string>
+    <string name="autorec_started_audio">Audio auto record started</string>
+    <string name="autorec_started_video">Video auto record started</string>
+    <string name="autorec_started_text">Tap to open BVVR.</string>
+    <string name="autorec_fail_not_armed">The scheduled recording could not start because Android stopped BVVR\'s auto record service. Tap Start to record now, or tap to re-arm.</string>
+    <string name="autorec_fail_permission_audio">The automatic recording could not start: allow microphone access in BVVR.</string>
+    <string name="autorec_fail_permission_video">The automatic video recording could not start: allow camera access in BVVR.</string>
+    <string name="autorec_fail_camera_in_use">The camera is in use by another app or unavailable, so the video recording did not start or was stopped.</string>
+    <string name="autorec_fail_storage">Storage is low, so automatic recording stopped. Free up space to continue.</string>
+    <string name="autorec_fail_blocked">Android did not allow BVVR to start recording in the background. Tap Start to record now.</string>
+    <string name="autorec_rearm_title">Auto record is paused</string>
+    <string name="autorec_rearm_text">Android stopped BVVR\'s auto record service (restart, update or battery saver). Tap to re-arm so scheduled recordings start by themselves.</string>
+    <string name="autorec_rearm_action">Re-arm</string>
 </resources>

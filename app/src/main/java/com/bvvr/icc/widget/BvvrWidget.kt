@@ -8,28 +8,32 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.view.View
 import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
 import com.bvvr.icc.R
-import com.bvvr.icc.recorder.RecStatus
 import com.bvvr.icc.recorder.RecorderController
 import com.bvvr.icc.recorder.RecorderState
 import com.bvvr.icc.recorder.RecordingService
 import com.bvvr.icc.ui.MainActivity
-import com.bvvr.icc.util.Format
+import com.bvvr.icc.video.VideoRecorderController
+import com.bvvr.icc.video.VideoRecorderState
 
-/** Home screen widget: one large Start/Stop button, status and live duration. */
-class BvvrWidgetProvider : AppWidgetProvider() {
+/** 1x1 audio widget: Play icon when idle, Pause icon while recording; tap toggles. */
+class BvvrIconWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         BvvrWidget.updateAll(context)
     }
 }
 
-/** 1x1 icon-only widget: Play icon when idle, Pause icon while recording; tap toggles. */
-class BvvrIconWidgetProvider : AppWidgetProvider() {
+/**
+ * 1x1 video widget (1.0.5): video icon with a small play / pause symbol under it; tap starts a video
+ * recording, tap again stops and saves it. The tap goes through [VideoWidgetActivity], a short-lived
+ * transparent screen, because Android 14+ only lets an app start a camera foreground service while
+ * it is visible.
+ */
+class VideoWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        BvvrWidget.updateAll(context)
+        BvvrWidget.updateVideo(context)
     }
 }
 
@@ -38,26 +42,22 @@ object BvvrWidget {
     private fun iconIds(context: Context): IntArray =
         AppWidgetManager.getInstance(context).getAppWidgetIds(ComponentName(context, BvvrIconWidgetProvider::class.java))
 
-    fun ids(context: Context): IntArray =
-        AppWidgetManager.getInstance(context).getAppWidgetIds(ComponentName(context, BvvrWidgetProvider::class.java))
+    private fun videoIds(context: Context): IntArray =
+        AppWidgetManager.getInstance(context).getAppWidgetIds(ComponentName(context, VideoWidgetProvider::class.java))
 
+    /** Refreshes every BVVR widget (audio and video). */
     fun updateAll(context: Context, state: RecorderState = RecorderController.state.value) {
-        val manager = AppWidgetManager.getInstance(context)
-        val ids = ids(context)
-        if (ids.isNotEmpty()) {
-            try {
-                manager.updateAppWidget(ids, build(context, state))
-            } catch (_: Exception) {
-            }
-        }
         val icons = iconIds(context)
         if (icons.isNotEmpty()) {
             try {
-                manager.updateAppWidget(icons, buildIcon(context, state))
+                AppWidgetManager.getInstance(context).updateAppWidget(icons, buildIcon(context, state))
             } catch (_: Exception) {
             }
         }
+        updateVideo(context)
     }
+
+    // ---------------------------------------------------------------- audio 1x1 (unchanged)
 
     private fun buildIcon(context: Context, state: RecorderState): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.widget_bvvr_icon)
@@ -70,48 +70,6 @@ object BvvrWidget {
             context.getString(if (state.isActive) R.string.stop_recording else R.string.start_recording),
         )
         views.setOnClickPendingIntent(R.id.widgetIcon, toggleIntent(context, state))
-        return views
-    }
-
-    /** Lightweight per-second update of the timer only. */
-    fun updateTimer(context: Context, elapsedMs: Long) {
-        val ids = ids(context)
-        if (ids.isEmpty()) return
-        val views = RemoteViews(context.packageName, R.layout.widget_bvvr)
-        views.setTextViewText(R.id.widgetTimer, Format.timer(elapsedMs))
-        try {
-            AppWidgetManager.getInstance(context).partiallyUpdateAppWidget(ids, views)
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun build(context: Context, state: RecorderState): RemoteViews {
-        val views = RemoteViews(context.packageName, R.layout.widget_bvvr)
-        val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
-
-        views.setTextViewText(R.id.widgetTimer, Format.timer(state.elapsedMs()))
-        val status = when {
-            state.status == RecStatus.RECORDING -> context.getString(R.string.status_recording)
-            state.status == RecStatus.PAUSED -> context.getString(R.string.status_paused)
-            !hasMic -> context.getString(R.string.widget_mic_needed)
-            else -> context.getString(R.string.widget_not_recording)
-        }
-        views.setTextViewText(R.id.widgetStatus, status)
-        views.setImageViewResource(
-            R.id.widgetDot,
-            if (state.status == RecStatus.RECORDING) R.drawable.widget_dot_recording else R.drawable.widget_dot_idle,
-        )
-        views.setViewVisibility(R.id.widgetStart, if (state.isActive) View.GONE else View.VISIBLE)
-        views.setViewVisibility(R.id.widgetStop, if (state.isActive) View.VISIBLE else View.GONE)
-        views.setTextViewText(
-            R.id.widgetStartText,
-            context.getString(if (hasMic) R.string.start_recording else R.string.perm_mic_allow),
-        )
-
-        val action = toggleIntent(context, state)
-        views.setOnClickPendingIntent(R.id.widgetStart, action)
-        views.setOnClickPendingIntent(R.id.widgetStop, action)
         return views
     }
 
@@ -136,6 +94,43 @@ object BvvrWidget {
         }
     }
 
+    // ---------------------------------------------------------------- video 1x1
+
+    /** Called on every video state change, at app start (boot / app update) and by the provider. */
+    fun updateVideo(context: Context, state: VideoRecorderState = VideoRecorderController.state.value) {
+        val ids = videoIds(context)
+        if (ids.isEmpty()) return
+        try {
+            AppWidgetManager.getInstance(context).updateAppWidget(ids, buildVideo(context, state))
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun buildVideo(context: Context, state: VideoRecorderState): RemoteViews {
+        val views = RemoteViews(context.packageName, R.layout.widget_video_icon)
+        val active = state.isActive
+        views.setImageViewResource(
+            R.id.widgetVideoIcon,
+            if (active) R.drawable.widget_video_pause else R.drawable.widget_video_play,
+        )
+        views.setContentDescription(
+            R.id.widgetVideoIcon,
+            context.getString(if (active) R.string.stop_video_recording else R.string.start_video_recording),
+        )
+        // The trampoline decides at tap time (start, stop, or open the app for permissions), so the
+        // widget never acts on a stale state.
+        val tap = PendingIntent.getActivity(
+            context, REQUEST_VIDEO_TOGGLE,
+            Intent(context, VideoWidgetActivity::class.java)
+                .setAction(VideoWidgetActivity.ACTION_TOGGLE)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        views.setOnClickPendingIntent(R.id.widgetVideoIcon, tap)
+        return views
+    }
+
     private const val REQUEST_TOGGLE = 20
     private const val REQUEST_OPEN = 21
+    private const val REQUEST_VIDEO_TOGGLE = 22
 }

@@ -67,6 +67,16 @@
                             app:shutter_background_color="#FF000000"
                             app:surface_type="texture_view"
                             app:use_controller="false" />
+
+                        <!-- 1.0.5: poster frame until playback starts (first frames are often black). -->
+                        <ImageView
+                            android:id="@+id/videoPoster"
+                            android:layout_width="match_parent"
+                            android:layout_height="240dp"
+                            android:background="#FF000000"
+                            android:contentDescription="@string/video_player"
+                            android:scaleType="fitCenter"
+                            android:visibility="gone" />
                     </com.google.android.material.card.MaterialCardView>
 
                     <SeekBar
