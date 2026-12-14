@@ -83,6 +83,36 @@ object AutoRecPolicy {
      */
     fun shouldArm(schedule: ScheduleSettings, o: AutoRecOptions): Boolean = schedule.startEnabled || o.powerStart
 
+    /**
+     * 1.0.8: the idle armed foreground service runs only when Auto record wants it AND its
+     * notification is allowed ([armedNotificationAllowed] = the Privacy switches are OFF for it).
+     * With the switch ON there is no idle foreground service; AlarmManager drives scheduled starts.
+     */
+    fun shouldArmService(schedule: ScheduleSettings, o: AutoRecOptions, armedNotificationAllowed: Boolean): Boolean =
+        armedNotificationAllowed && shouldArm(schedule, o)
+
+    /**
+     * 1.0.8: how a scheduled auto start is woken when no armed service may run.
+     * - ALARM_CLOCK_ACTIVITY: exact alarm clock that opens the invisible Auto record screen at the start
+     *   time; BVVR is then visible, so the microphone / camera service may start (Android 11-16).
+     * - BROADCAST: the classic exact (or inexact) broadcast alarm; used when the armed service runs, or
+     *   when exact alarms are not allowed (then the start works only if BVVR is visible or on Android ≤ 10).
+     */
+    enum class Wake { BROADCAST, ALARM_CLOCK_ACTIVITY }
+
+    /** A scheduled start opened late (phone locked until long after) is not started any more. */
+    const val SCHEDULED_START_GRACE_MS = 2 * 60_000L
+
+    fun scheduledStartStillDue(scheduledAt: Long, now: Long): Boolean =
+        now >= scheduledAt - 60_000L && now - scheduledAt <= SCHEDULED_START_GRACE_MS
+
+    fun startWake(armedServiceAllowed: Boolean, canExact: Boolean, sdk: Int): Wake = when {
+        armedServiceAllowed -> Wake.BROADCAST
+        sdk < Build.VERSION_CODES.R -> Wake.BROADCAST // no while-in-use rule: the receiver starts it directly
+        canExact -> Wake.ALARM_CLOCK_ACTIVITY
+        else -> Wake.BROADCAST
+    }
+
     enum class StartPath {
         /** Record inside the already-running armed service (keeps its while-in-use mic/camera access). */
         ARMED_SERVICE,

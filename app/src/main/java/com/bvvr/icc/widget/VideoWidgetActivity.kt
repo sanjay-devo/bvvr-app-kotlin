@@ -1,5 +1,7 @@
 package com.bvvr.icc.widget
 
+import com.bvvr.icc.notify.NotifCategory
+import com.bvvr.icc.notify.NotificationPrivacy
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -57,14 +59,14 @@ class VideoWidgetActivity : ComponentActivity() {
                 finishQuietly()
             }
             RecorderController.state.value.isActive -> {
-                Toast.makeText(applicationContext, R.string.err_audio_active, Toast.LENGTH_SHORT).show()
+                NotificationPrivacy.toast(applicationContext, NotifCategory.VIDEO, R.string.err_audio_active)
                 finishQuietly()
             }
             else -> {
                 try {
                     VideoRecorderController.start(this)
                 } catch (e: Exception) {
-                    Toast.makeText(applicationContext, R.string.err_video_start, Toast.LENGTH_SHORT).show()
+                    NotificationPrivacy.toast(applicationContext, NotifCategory.VIDEO, R.string.err_video_start)
                     finishQuietly()
                     return
                 }

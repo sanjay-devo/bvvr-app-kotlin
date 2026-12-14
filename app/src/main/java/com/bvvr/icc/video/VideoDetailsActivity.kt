@@ -1,5 +1,7 @@
 package com.bvvr.icc.video
 
+import com.bvvr.icc.notify.NotifCategory
+import com.bvvr.icc.notify.NotificationPrivacy
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
@@ -255,7 +257,7 @@ class VideoDetailsActivity : AppCompatActivity() {
         )
         p.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                Toast.makeText(this@VideoDetailsActivity, R.string.video_playback_failed, Toast.LENGTH_SHORT).show()
+                NotificationPrivacy.toast(this@VideoDetailsActivity, NotifCategory.VIDEO, R.string.video_playback_failed)
             }
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_ENDED) { p.pause(); p.seekTo(0) }
@@ -285,7 +287,7 @@ class VideoDetailsActivity : AppCompatActivity() {
         val p = player
         if (p != null && p.isPlaying) { p.pause(); return }
         if (recordingActive()) {
-            Toast.makeText(this, R.string.stop_recording_to_play, Toast.LENGTH_SHORT).show()
+            NotificationPrivacy.toast(this, NotifCategory.VIDEO, R.string.stop_recording_to_play)
             return
         }
         val v = video ?: return

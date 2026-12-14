@@ -1,5 +1,7 @@
 package com.bvvr.icc.ui
 
+import com.bvvr.icc.notify.NotifCategory
+import com.bvvr.icc.notify.NotificationPrivacy
 import android.os.Bundle
 import android.view.View
 import android.widget.Toast
@@ -37,11 +39,11 @@ class RecordingsActivity : AppCompatActivity() {
             onPlay = { rec ->
                 when {
                     RecorderController.state.value.isActive || com.bvvr.icc.video.VideoRecorderController.state.value.isActive ->
-                        Toast.makeText(this, R.string.stop_recording_to_play, Toast.LENGTH_SHORT).show()
+                        NotificationPrivacy.toast(this, NotifCategory.AUDIO, R.string.stop_recording_to_play)
                     !File(rec.filePath).exists() ->
                         Toast.makeText(this, R.string.file_missing, Toast.LENGTH_SHORT).show()
                     !AudioPlayer.toggle(rec.id, rec.filePath) ->
-                        Toast.makeText(this, R.string.playback_failed, Toast.LENGTH_SHORT).show()
+                        NotificationPrivacy.toast(this, NotifCategory.AUDIO, R.string.playback_failed)
                 }
             },
         )

@@ -1,8 +1,6 @@
 package com.bvvr.icc.autorec
 
 import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -10,6 +8,7 @@ import android.os.Build
 import android.text.format.DateFormat
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import com.bvvr.icc.notify.NotifIds
 import com.bvvr.icc.notify.NotifKind
 import com.bvvr.icc.notify.NotificationPrivacy
 import androidx.core.content.ContextCompat
@@ -49,14 +48,22 @@ import java.util.Calendar
  * When the armed service is not running (killed by the system, force-stopped, after a reboot or app
  * update), an automatic start can not record on Android 11+: a clear notification says so and its
  * Start button / tap re-arms from a visible (invisible-window) screen. Nothing is faked.
+ *
+ * 1.0.8 notification privacy: while the "armed" notification of a kind is hidden (Profile → Privacy:
+ * Hide Audio / Hide Video, or Hide Other), NO idle armed foreground service runs for it — nothing
+ * waits in the notification shade. Scheduled starts are then driven by AlarmManager only (see
+ * [ScheduleManager]): an alarm-clock alarm opens the invisible [AutoRecordActivity] at the start time
+ * where Android permits it, and the recording foreground service is started only when the recording
+ * really begins. Where Android does not permit a background microphone / camera start, the start
+ * fails gracefully and a failure notification is posted only if its switches are OFF.
  */
 object AutoRecord {
     private const val TAG = "BVVR-AutoRec"
-    const val CHANNEL_ARMED = "bvvr_autorec_armed"
+    const val CHANNEL_ARMED = NotificationPrivacy.CHANNEL_ARMED
     private const val RC_BASE = 300
-    private const val NOTIF_STARTED_AUDIO = 3111
-    private const val NOTIF_STARTED_VIDEO = 3112
-    const val NOTIF_REARM = 3120
+    const val NOTIF_REARM = NotifIds.REARM
+    private const val ARM_DEBOUNCE_MS = 3_000L
+    private val armRequestedAt = LongArray(ScheduleKind.entries.size)
 
     fun appVisible(): Boolean = try {
         ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
@@ -75,8 +82,19 @@ object AutoRecord {
         ScheduleKind.VIDEO -> VideoRecordingService.armedInstance
     }
 
-    fun shouldArm(context: Context, kind: ScheduleKind): Boolean =
+    /** Auto record (schedule start or start-when-charging) is enabled for [kind]. */
+    fun autoRecordWanted(context: Context, kind: ScheduleKind): Boolean =
         AutoRecPolicy.shouldArm(ScheduleStore.load(context, kind), AutoRecPrefs.load(context, kind))
+
+    /**
+     * Whether the idle armed foreground service should run for [kind]: Auto record is enabled AND
+     * its "armed" notification is allowed by the Privacy switches (1.0.8: no armed FGS when hidden).
+     */
+    fun shouldArm(context: Context, kind: ScheduleKind): Boolean =
+        AutoRecPolicy.shouldArmService(
+            ScheduleStore.load(context, kind), AutoRecPrefs.load(context, kind),
+            NotificationPrivacy.load(context).allowsArmedService(kind == ScheduleKind.VIDEO),
+        )
 
     // ---------------------------------------------------------------- arming
 
@@ -96,13 +114,17 @@ object AutoRecord {
             when {
                 // In-process calls: never re-start or re-promote the armed service (that could drop its access).
                 want && running -> armed(kind)?.refreshArmed()
+                // 1.0.8 duplicate guard: an ARM start for this kind is already on its way.
+                want && armPending(kind) -> Unit
                 // Missing microphone/camera permission: the settings screen is asking for it right now
                 // (and syncs again with the answer); from the background, say what is missing.
                 want && !hasPermissions(context, kind) -> if (!fromForeground) notifyFailure(context, kind, AutoFailure.PERMISSION)
-                want && (fromForeground || AutoRecPolicy.canArmFromBackground(Build.VERSION.SDK_INT)) ->
+                want && (fromForeground || AutoRecPolicy.canArmFromBackground(Build.VERSION.SDK_INT)) -> {
+                    armRequestedAt[kind.ordinal] = android.os.SystemClock.elapsedRealtime()
                     ContextCompat.startForegroundService(
                         context, serviceIntent(context, kind, ACTION_ARM).putExtra(EXTRA_FG_REQUIRED, true),
                     )
+                }
                 want -> notifyRearm(context)
                 running -> armed(kind)?.disarm()
             }
@@ -112,6 +134,14 @@ object AutoRecord {
             if (want) notifyFailure(context, kind, AutoFailure.START_BLOCKED)
         }
     }
+
+    private fun armPending(kind: ScheduleKind): Boolean {
+        val at = armRequestedAt[kind.ordinal]
+        return at != 0L && android.os.SystemClock.elapsedRealtime() - at < ARM_DEBOUNCE_MS
+    }
+
+    /** Called by a service once it is armed (or gave up): the pending ARM start is done. */
+    fun armSettled(kind: ScheduleKind) { armRequestedAt[kind.ordinal] = 0L }
 
     private fun hasPermissions(context: Context, kind: ScheduleKind): Boolean =
         if (kind == ScheduleKind.AUDIO) ScheduleManager.hasMic(context) else ScheduleManager.hasCamera(context)
@@ -178,31 +208,21 @@ object AutoRecord {
 
     // ---------------------------------------------------------------- notifications
 
-    /** Called by a service once an automatic recording really started. */
+    /**
+     * Called by a service once an automatic recording really started.
+     * 1.0.8: no separate "Auto record started" notification any more — the recording's own
+     * foreground notification (same id, tap opens BVVR) already represents it, so a second one would
+     * be a duplicate (the gate treats STARTED next to a showing FGS notification as DUPLICATE).
+     */
     fun onAutoStarted(context: Context, kind: ScheduleKind) {
         ScheduleManager.cancelStartNotification(context, kind)
+        NotificationPrivacy.cancel(context, NotifKind.started(kind == ScheduleKind.VIDEO)) // stale ≤ 1.0.7 notice
         if (!AutoRecPrefs.load(context, kind).launchActivity) return
-        val open = openIntent(context, kind)
         if (appVisible()) {
             // Visible already: bringing BVVR forward is allowed.
-            try { context.startActivity(open); return } catch (_: Exception) {}
+            try { context.startActivity(openIntent(context, kind)) } catch (_: Exception) {}
         }
-        // Background activity starts are blocked (and a full-screen intent is reserved for calls and
-        // alarms), so a high-priority tap-to-open notification is the honest equivalent.
-        ensureStatusChannel(context)
-        val b = NotificationCompat.Builder(context, ScheduleManager.CHANNEL_ID)
-            .setSmallIcon(if (kind == ScheduleKind.AUDIO) R.drawable.ic_notification else R.drawable.ic_videocam)
-            .setContentTitle(context.getString(if (kind == ScheduleKind.AUDIO) R.string.autorec_started_audio else R.string.autorec_started_video))
-            .setContentText(context.getString(R.string.autorec_started_text))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_STATUS)
-            .setContentIntent(PendingIntent.getActivity(context, RC_BASE + 1 + kind.ordinal, open, FLAGS))
-            .setAutoCancel(true)
-            .setTimeoutAfter(10 * 60_000L)
-        post(
-            context, if (kind == ScheduleKind.AUDIO) NOTIF_STARTED_AUDIO else NOTIF_STARTED_VIDEO, b.build(),
-            if (kind == ScheduleKind.AUDIO) NotifKind.AUDIO_AUTO_STARTED else NotifKind.VIDEO_AUTO_STARTED,
-        )
+        // Not visible: background activity starts are blocked; the recording notification's tap opens BVVR.
     }
 
     private fun openIntent(context: Context, kind: ScheduleKind): Intent = when (kind) {
@@ -212,8 +232,17 @@ object AutoRecord {
 
     /** A clear notification for an automatic start that did not happen. Tap / Start re-arms and starts. */
     fun notifyFailure(context: Context, kind: ScheduleKind, failure: AutoFailure) {
-        ensureStatusChannel(context)
         val video = kind == ScheduleKind.VIDEO
+        // Scheduled starts that need a tap are SCHEDULED; everything else is a FAILURE. Both share the
+        // kind's stable alert id, so a newer alert replaces the older one instead of stacking.
+        val notifKind = when (failure) {
+            AutoFailure.NOT_ARMED, AutoFailure.START_BLOCKED -> NotifKind.scheduled(video)
+            else -> NotifKind.failure(video)
+        }
+        if (!NotificationPrivacy.allows(context, notifKind)) {
+            NotificationPrivacy.cancel(context, notifKind) // hidden: post nothing at all
+            return
+        }
         val text = when (failure) {
             AutoFailure.NOT_ARMED -> R.string.autorec_fail_not_armed
             AutoFailure.PERMISSION -> if (video) R.string.autorec_fail_permission_video else R.string.autorec_fail_permission_audio
@@ -245,12 +274,15 @@ object AutoRecord {
                 start,
             )
         }
-        post(context, kind.notificationId, b.build(), if (video) NotifKind.VIDEO_SCHEDULE_ALERT else NotifKind.AUDIO_SCHEDULE_ALERT)
+        NotificationPrivacy.post(context, b.build(), notifKind)
     }
 
     /** Auto record should be armed but cannot be from the background (reboot, update, killed). */
     fun notifyRearm(context: Context) {
-        ensureStatusChannel(context)
+        if (!NotificationPrivacy.allows(context, NotifKind.REARM)) {
+            NotificationPrivacy.cancel(context, NotifKind.REARM)
+            return
+        }
         val tap = PendingIntent.getActivity(context, RC_BASE + 40, AutoRecordActivity.intent(context, null, start = false), FLAGS)
         val b = NotificationCompat.Builder(context, ScheduleManager.CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
@@ -262,17 +294,23 @@ object AutoRecord {
             .setContentIntent(tap)
             .setAutoCancel(true)
             .addAction(R.drawable.ic_notification, context.getString(R.string.autorec_rearm_action), tap)
-        post(context, NOTIF_REARM, b.build(), NotifKind.REARM)
+        NotificationPrivacy.post(context, b.build(), NotifKind.REARM)
     }
 
     private fun cancelRearmIfNotNeeded(context: Context) {
         val stillNeeded = ScheduleKind.entries.any { shouldArm(context, it) && !armedRunning(it) }
-        if (!stillNeeded) context.getSystemService(NotificationManager::class.java).cancel(NOTIF_REARM)
+        if (!stillNeeded) NotificationPrivacy.cancel(context, NotifKind.REARM)
     }
 
-    /** The armed service's own (low-priority, silent) foreground notification. */
+    /**
+     * The armed service's own (low-priority, silent) foreground notification, on the service's
+     * single foreground id (the recording notification later replaces it on the same id).
+     * 1.0.8: only used while the armed notification is allowed — with its switch ON the armed service
+     * does not run at all. (If a race starts it anyway, startForegroundService() must still be
+     * answered with startForeground(), so it is minimised and the service stops right away.)
+     */
     fun armedNotification(context: Context, kind: ScheduleKind): Notification {
-        ensureArmedChannel(context)
+        NotificationPrivacy.ensureChannels(context)
         val settings = if (kind == ScheduleKind.AUDIO) AudioSettingsActivity::class.java else VideoSettingsActivity::class.java
         val open = PendingIntent.getActivity(
             context, RC_BASE + 50 + kind.ordinal,
@@ -289,10 +327,11 @@ object AutoRecord {
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
-        // 1.0.7: mandatory foreground notification — minimised (never removed) when its category is hidden.
-        return NotificationPrivacy.decorate(
-            context, b, if (kind == ScheduleKind.AUDIO) NotifKind.AUDIO_ARMED else NotifKind.VIDEO_ARMED,
-        ).build()
+        if (!NotificationPrivacy.load(context).allowsArmedService(kind == ScheduleKind.VIDEO)) {
+            // Race only (see above): the minimal form, on the same id; the service leaves the foreground at once.
+            return NotificationPrivacy.minimal(context, b).build()
+        }
+        return b.build()
     }
 
     /** "Next at 10:00" / "Next at Mon 10:00" / "Starts when the charger is connected". */
@@ -316,27 +355,7 @@ object AutoRecord {
         return context.getString(if (o.powerStart) R.string.autorec_on_charging else R.string.autorec_waiting)
     }
 
-    /** 1.0.7: every Auto record notification goes through the central privacy policy. */
-    private fun post(context: Context, id: Int, n: Notification, kind: NotifKind) {
-        NotificationPrivacy.post(context, id, n, kind)
-    }
-
-    private fun ensureStatusChannel(context: Context) {
-        val channel = NotificationChannel(
-            ScheduleManager.CHANNEL_ID, context.getString(R.string.schedule_channel), NotificationManager.IMPORTANCE_HIGH,
-        ).apply { description = context.getString(R.string.schedule_channel_desc) }
-        context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-    }
-
-    fun ensureArmedChannel(context: Context) {
-        val channel = NotificationChannel(
-            CHANNEL_ARMED, context.getString(R.string.autorec_armed_channel), NotificationManager.IMPORTANCE_MIN,
-        ).apply {
-            description = context.getString(R.string.autorec_armed_channel_desc)
-            setShowBadge(false)
-        }
-        context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-    }
+    fun ensureArmedChannel(context: Context) = NotificationPrivacy.ensureChannels(context)
 
     private const val FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
 

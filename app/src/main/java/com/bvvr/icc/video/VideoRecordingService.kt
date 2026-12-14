@@ -22,7 +22,6 @@ import android.view.Display
 import android.view.OrientationEventListener
 import android.view.Surface
 import android.util.Log
-import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
@@ -42,6 +41,8 @@ import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import com.bvvr.icc.notify.NotifCategory
+import com.bvvr.icc.notify.NotifIds
 import com.bvvr.icc.notify.NotifKind
 import com.bvvr.icc.notify.NotificationPrivacy
 import androidx.core.app.ServiceCompat
@@ -242,7 +243,9 @@ class VideoRecordingService : LifecycleService(), ArmedService {
     // ---------------------------------------------------------------- armed mode (1.0.5)
 
     private fun arm(fgRequired: Boolean) {
+        AutoRecord.armSettled(ScheduleKind.VIDEO)
         options = AutoRecPrefs.load(this, ScheduleKind.VIDEO)
+        // Includes the Privacy gate: with the armed notification hidden the service is not kept armed.
         val wanted = AutoRecord.shouldArm(this, ScheduleKind.VIDEO)
         if (fgRequired && !inForeground) {
             // startForegroundService() must be answered with startForeground(), even when refusing.
@@ -391,8 +394,13 @@ class VideoRecordingService : LifecycleService(), ArmedService {
         if (recording == null && !pendingStart) leaveForeground()
     }
 
-    /** 1.0.7: a Privacy toggle changed — re-post the foreground notification in its new form. */
+    /**
+     * A Privacy switch changed (applies at once): with the armed notification now hidden the idle
+     * armed service disarms (leaves the foreground, its notification disappears); a running
+     * recording keeps its mandatory notification, re-posted on the SAME id in its new form.
+     */
     private val privacyListener: () -> Unit = {
+        if (armed && !AutoRecord.shouldArm(this, ScheduleKind.VIDEO)) disarm()
         if (inForeground) {
             if (recording != null || pendingStart) updateNotification()
             else if (armed) notifyFg(AutoRecord.armedNotification(this, ScheduleKind.VIDEO))
@@ -908,6 +916,13 @@ class VideoRecordingService : LifecycleService(), ArmedService {
         return startForegroundWith(buildNotification())
     }
 
+    /**
+     * The ONLY place this service calls startForeground(). Android requires it (with a visible
+     * notification and type camera|microphone, declared in the manifest with FOREGROUND_SERVICE_CAMERA
+     * / FOREGROUND_SERVICE_MICROPHONE) while the camera records; BVVR never bypasses that. With
+     * "Hide Video Notifications" ON this mandatory notification still appears — as a single silent
+     * minimal "BVVR" notification on [NOTIFICATION_ID] — and only while a recording runs.
+     */
     private fun startForegroundWith(n: Notification): Boolean = try {
         var type = 0
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -984,7 +999,8 @@ class VideoRecordingService : LifecycleService(), ArmedService {
             .setShowWhen(true)
             .setWhen(System.currentTimeMillis() - s.elapsedMs())
             .addAction(R.drawable.ic_stop, getString(R.string.stop_recording), stop)
-        // 1.0.7: mandatory camera notification — minimised (never removed) when Video is hidden.
+        // Mandatory camera notification (Android requires it while recording): minimised, never
+        // removed, when Hide Video Notifications is ON.
         return NotificationPrivacy.decorate(this, b, NotifKind.VIDEO_RECORDING).build()
     }
 
@@ -1001,14 +1017,16 @@ class VideoRecordingService : LifecycleService(), ArmedService {
 
     private fun hasPermission(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
 
+    /** Recording toasts (saved, errors) go through the gate: not shown while Hide Video is ON. */
     private fun toast(@StringRes res: Int) {
-        handler.post { Toast.makeText(applicationContext, res, Toast.LENGTH_SHORT).show() }
+        NotificationPrivacy.toast(applicationContext, NotifCategory.VIDEO, res)
     }
 
     companion object {
         private const val TAG = "BVVR-Video"
-        const val CHANNEL_ID = "video_recording"
-        const val NOTIFICATION_ID = 1002
+        const val CHANNEL_ID = NotificationPrivacy.CHANNEL_VIDEO
+        /** One stable id for this service's foreground notification (armed and recording share it). */
+        const val NOTIFICATION_ID = NotifIds.VIDEO_FGS
         const val ACTION_START = "com.bvvr.icc.video.action.START"
         const val ACTION_STOP = "com.bvvr.icc.video.action.STOP"
         private const val MIN_FREE_TO_START = 50L * 1024 * 1024

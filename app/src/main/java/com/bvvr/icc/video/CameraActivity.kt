@@ -1,5 +1,7 @@
 package com.bvvr.icc.video
 
+import com.bvvr.icc.notify.NotifCategory
+import com.bvvr.icc.notify.NotificationPrivacy
 import android.Manifest
 import android.content.ComponentName
 import android.content.Context
@@ -309,7 +311,8 @@ class CameraActivity : AppCompatActivity() {
         binding.btnRecord.alpha = if (missing) 0.4f else 1f
     }
 
-    private fun toast(res: Int) = Toast.makeText(this, res, Toast.LENGTH_SHORT).show()
+    /** 1.0.8: camera / video-recording toasts are gated by Hide Video Notifications. */
+    private fun toast(res: Int) = NotificationPrivacy.toast(this, NotifCategory.VIDEO, res)
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 

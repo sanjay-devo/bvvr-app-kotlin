@@ -1,10 +1,8 @@
 package com.bvvr.icc.player
 
 import android.app.Notification
-import com.bvvr.icc.notify.NotifKind
-import com.bvvr.icc.notify.NotifTreatment
+import com.bvvr.icc.notify.NotifIds
 import com.bvvr.icc.notify.NotificationPrivacy
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
@@ -83,10 +81,16 @@ class PlaybackService : Service() {
         NotificationPrivacy.addListener(privacyListener)
     }
 
-    /** 1.0.7: a Privacy toggle changed — re-post the playback notification in its new form. */
+    /**
+     * 1.0.8: a Privacy switch changed. With Hide Audio Notifications ON the playback service (and its
+     * notification) does not run at all: leave the foreground and stop — playback itself continues
+     * in the app. Otherwise re-post the notification on its same id.
+     */
     private val privacyListener: () -> Unit = {
         val st = AudioPlayer.state.value
-        if (st.recordingId >= 0 && AudioPlayer.hasLoaded()) {
+        if (!NotificationPrivacy.load(this).allowsPlaybackService()) {
+            shutdown()
+        } else if (st.recordingId >= 0 && AudioPlayer.hasLoaded()) {
             lastNotified = null
             goForeground(buildNotification(st))
         }
@@ -96,6 +100,10 @@ class PlaybackService : Service() {
         // Satisfy startForegroundService() straight away.
         val st = AudioPlayer.state.value
         goForeground(buildNotification(st))
+        if (!NotificationPrivacy.load(this).allowsPlaybackService()) { // switched ON meanwhile
+            shutdown()
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             ACTION_PLAY -> AudioPlayer.play()
             ACTION_PAUSE -> AudioPlayer.pause()
@@ -156,21 +164,6 @@ class PlaybackService : Service() {
 
     private fun buildNotification(st: PlayerState): Notification {
         val playing = st.playing
-        // 1.0.7: Audio hidden — the mandatory media-playback notification becomes the minimal,
-        // silent one: no file name, no media controls (so no lock-screen / Quick Settings player).
-        if (NotificationPrivacy.treatment(this, NotifKind.AUDIO_PLAYBACK) != NotifTreatment.SHOW) {
-            val m = NotificationPrivacy.minimalPlatform(this, Notification.Builder(this, NotificationPrivacy.CHANNEL_PRIVATE))
-                .setOngoing(playing)
-                .setCategory(Notification.CATEGORY_SERVICE)
-                .setDeleteIntent(action(ACTION_CLOSE, 5))
-            if (st.recordingId >= 0) {
-                val open = Intent(this, DetailsActivity::class.java).putExtra(DetailsActivity.EXTRA_ID, st.recordingId)
-                TaskStackBuilder.create(this).addNextIntentWithParentStack(open)
-                    .getPendingIntent(6, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-                    ?.let { m.setContentIntent(it) }
-            }
-            return m.build()
-        }
         val b = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title(st))
@@ -221,7 +214,8 @@ class PlaybackService : Service() {
             }
             inForeground = true
         } catch (e: Exception) {
-            // Foreground not allowed right now: still show the controls.
+            // Foreground not allowed right now: still show the controls (same id; the service only
+            // runs while Audio notifications are allowed).
             getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, n)
         }
     }
@@ -233,14 +227,7 @@ class PlaybackService : Service() {
         stopSelf()
     }
 
-    private fun createChannel() {
-        val channel = NotificationChannel(CHANNEL_ID, getString(R.string.playback_channel), NotificationManager.IMPORTANCE_LOW)
-            .apply {
-                description = getString(R.string.playback_channel_desc)
-                setShowBadge(false)
-            }
-        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-    }
+    private fun createChannel() = NotificationPrivacy.ensureChannels(this) // created once, centrally
 
     override fun onDestroy() {
         NotificationPrivacy.removeListener(privacyListener)
@@ -255,8 +242,8 @@ class PlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
-        const val CHANNEL_ID = "bvvr_playback"
-        private const val NOTIFICATION_ID = 2002
+        const val CHANNEL_ID = NotificationPrivacy.CHANNEL_PLAYBACK
+        private const val NOTIFICATION_ID = NotifIds.PLAYBACK
         private const val SKIP_MS = 10_000
         private const val ACTION_PLAY = "com.bvvr.icc.playback.PLAY"
         private const val ACTION_PAUSE = "com.bvvr.icc.playback.PAUSE"
@@ -270,6 +257,9 @@ class PlaybackService : Service() {
         /** Starts the service when playback begins (always from a user action). */
         fun ensureRunning(context: Context) {
             if (running) return
+            // 1.0.8: Hide Audio Notifications ON → no playback foreground service and no notification;
+            // playback runs in the app (Android may stop it once BVVR is in the background).
+            if (!NotificationPrivacy.load(context).allowsPlaybackService()) return
             try {
                 ContextCompat.startForegroundService(context, Intent(context, PlaybackService::class.java))
             } catch (_: Exception) {

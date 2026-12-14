@@ -1,5 +1,7 @@
 package com.bvvr.icc.ui
 
+import com.bvvr.icc.notify.NotifCategory
+import com.bvvr.icc.notify.NotificationPrivacy
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.ColorStateList
@@ -201,7 +203,9 @@ class DetailsActivity : AppCompatActivity() {
             !File(rec.filePath).exists() -> R.string.file_missing
             else -> R.string.playback_failed
         }
-        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        // 1.0.8: recording / playback toast → gated by Hide Audio (file-management toasts stay as they were).
+        if (msg == R.string.file_missing) Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        else NotificationPrivacy.toast(this, NotifCategory.AUDIO, msg)
     }
 
     // ---------------------------------------------------------------- note (auto-save)

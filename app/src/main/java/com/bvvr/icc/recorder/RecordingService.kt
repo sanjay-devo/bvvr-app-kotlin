@@ -21,10 +21,11 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
-import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import com.bvvr.icc.notify.NotifCategory
+import com.bvvr.icc.notify.NotifIds
 import com.bvvr.icc.notify.NotifKind
 import com.bvvr.icc.notify.NotificationPrivacy
 import androidx.core.app.ServiceCompat
@@ -126,8 +127,16 @@ class RecordingService : Service(), ArmedService {
         NotificationPrivacy.addListener(privacyListener)
     }
 
-    /** 1.0.7: a Privacy toggle changed — re-post the foreground notification in its new form. */
+    /**
+     * A Privacy switch changed (applies at once, no restart):
+     * - the armed notification is now hidden → disarm: an idle service leaves the foreground and
+     *   stops (its notification disappears); a running recording keeps going and the service stops
+     *   when it ends instead of returning to the armed state;
+     * - recording → the mandatory foreground notification is re-posted on the SAME id in its new
+     *   form (full, or minimal while Hide Audio is ON) — never a second notification.
+     */
     private val privacyListener: () -> Unit = {
+        if (armed && !AutoRecord.shouldArm(this, ScheduleKind.AUDIO)) disarm()
         if (inForeground) {
             if (recorder != null) updateNotification()
             else if (armed) notify(AutoRecord.armedNotification(this, ScheduleKind.AUDIO))
@@ -165,7 +174,9 @@ class RecordingService : Service(), ArmedService {
     // ---------------------------------------------------------------- armed mode (1.0.5)
 
     private fun arm(fgRequired: Boolean) {
+        AutoRecord.armSettled(ScheduleKind.AUDIO)
         options = AutoRecPrefs.load(this, ScheduleKind.AUDIO)
+        // Includes the Privacy gate: with the armed notification hidden the service is not kept armed.
         val wanted = AutoRecord.shouldArm(this, ScheduleKind.AUDIO)
         if (fgRequired && recorder == null) {
             // startForegroundService() must be answered with startForeground(), even when refusing.
@@ -595,6 +606,13 @@ class RecordingService : Service(), ArmedService {
         return startForegroundWith(buildNotification())
     }
 
+    /**
+     * The ONLY place this service calls startForeground(). Android requires it (with a visible
+     * notification and type microphone, declared in the manifest with FOREGROUND_SERVICE_MICROPHONE)
+     * while the microphone records; BVVR never bypasses that. With "Hide Audio Notifications" ON this
+     * mandatory notification still appears — as a single silent minimal "BVVR" notification on
+     * [NOTIFICATION_ID] — and only while a recording runs (no idle armed service runs when hidden).
+     */
     private fun startForegroundWith(n: Notification): Boolean = try {
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
         ServiceCompat.startForeground(this, NOTIFICATION_ID, n, type)
@@ -604,7 +622,9 @@ class RecordingService : Service(), ArmedService {
         false
     }
 
+    /** Updates the foreground notification in place: same id, never a second notification. */
     private fun notify(n: Notification) {
+        if (!inForeground) return // a stopped service must not leave a stale notification behind
         try {
             NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, n)
         } catch (e: SecurityException) {
@@ -648,17 +668,20 @@ class RecordingService : Service(), ArmedService {
                 .setShowWhen(true)
                 .setWhen(System.currentTimeMillis() - state.elapsedMs())
         }
-        // 1.0.7: mandatory microphone notification — minimised (never removed) when Audio is hidden.
+        // Mandatory microphone notification (Android requires it while recording): minimised, never
+        // removed, when Hide Audio Notifications is ON.
         return NotificationPrivacy.decorate(this, builder, NotifKind.AUDIO_RECORDING).build()
     }
 
+    /** Recording toasts (saved, errors) go through the gate: not shown while Hide Audio is ON. */
     private fun toast(@StringRes res: Int) {
-        handler.post { Toast.makeText(applicationContext, res, Toast.LENGTH_SHORT).show() }
+        NotificationPrivacy.toast(applicationContext, NotifCategory.AUDIO, res)
     }
 
     companion object {
-        const val CHANNEL_ID = "recording"
-        const val NOTIFICATION_ID = 1001
+        const val CHANNEL_ID = NotificationPrivacy.CHANNEL_RECORDING
+        /** One stable id for this service's foreground notification (armed and recording share it). */
+        const val NOTIFICATION_ID = NotifIds.AUDIO_FGS
         const val ACTION_START = "com.bvvr.icc.action.START"
         const val ACTION_PAUSE = "com.bvvr.icc.action.PAUSE"
         const val ACTION_RESUME = "com.bvvr.icc.action.RESUME"

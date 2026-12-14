@@ -1,5 +1,7 @@
 package com.bvvr.icc.ui
 
+import com.bvvr.icc.notify.NotifCategory
+import com.bvvr.icc.notify.NotificationPrivacy
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -70,13 +72,13 @@ class ScheduleUi(
         b.chipAll.setOnClickListener { update(settings.copy(days = ScheduleMath.ALL_DAYS)) }
         b.chipWeekdays.setOnClickListener { update(settings.copy(days = ScheduleMath.WEEKDAYS)) }
         b.chipCustom.setOnClickListener {
-            Toast.makeText(activity, R.string.repeat_custom_hint, Toast.LENGTH_SHORT).show()
+            NotificationPrivacy.toast(activity, NotifCategory.OTHER, R.string.repeat_custom_hint) // scheduler toast: Hide Other
         }
         dayViews.forEachIndexed { i, v ->
             v.setOnClickListener {
                 val next = ScheduleMath.toggle(settings.days, i)
                 if (next and ScheduleMath.ALL_DAYS == 0) {
-                    Toast.makeText(activity, R.string.schedule_one_day, Toast.LENGTH_SHORT).show()
+                    NotificationPrivacy.toast(activity, NotifCategory.OTHER, R.string.schedule_one_day)
                 } else {
                     update(settings.copy(days = next))
                 }

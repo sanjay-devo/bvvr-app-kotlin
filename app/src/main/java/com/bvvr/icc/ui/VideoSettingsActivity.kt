@@ -1,5 +1,7 @@
 package com.bvvr.icc.ui
 
+import com.bvvr.icc.notify.NotifCategory
+import com.bvvr.icc.notify.NotificationPrivacy
 import android.Manifest
 import android.os.Bundle
 import android.widget.TextView
@@ -64,7 +66,7 @@ class VideoSettingsActivity : AppCompatActivity() {
             .forEach { (v, q) ->
                 v.setOnClickListener {
                     if (VideoRecorderController.state.value.isActive) {
-                        android.widget.Toast.makeText(this, R.string.quality_while_recording, android.widget.Toast.LENGTH_SHORT).show()
+                        NotificationPrivacy.toast(this, NotifCategory.VIDEO, R.string.quality_while_recording)
                     } else {
                         VideoPrefs.setQuality(this, q)
                         renderRecording()
@@ -75,7 +77,7 @@ class VideoSettingsActivity : AppCompatActivity() {
             .forEach { (v, a) ->
                 v.setOnClickListener {
                     if (VideoRecorderController.state.value.isActive) {
-                        android.widget.Toast.makeText(this, R.string.aspect_while_recording, android.widget.Toast.LENGTH_SHORT).show()
+                        NotificationPrivacy.toast(this, NotifCategory.VIDEO, R.string.aspect_while_recording)
                     } else {
                         VideoPrefs.setAspect(this, a)
                         renderRecording()

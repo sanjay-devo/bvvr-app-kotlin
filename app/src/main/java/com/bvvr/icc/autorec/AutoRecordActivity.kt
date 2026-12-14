@@ -8,6 +8,7 @@ import androidx.lifecycle.lifecycleScope
 import com.bvvr.icc.recorder.RecorderController
 import com.bvvr.icc.schedule.ScheduleKind
 import com.bvvr.icc.schedule.ScheduleManager
+import com.bvvr.icc.schedule.ScheduleStore
 import com.bvvr.icc.ui.MainActivity
 import com.bvvr.icc.video.CameraActivity
 import com.bvvr.icc.video.VideoRecorderController
@@ -26,6 +27,9 @@ class AutoRecordActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         handled = savedInstanceState?.getBoolean(KEY_HANDLED) ?: false
+        // 1.0.8: opened by the alarm-clock alarm of a schedule — arm the next occurrence right away,
+        // even if this screen never becomes visible (e.g. the phone is locked).
+        if (savedInstanceState == null && intent.getLongExtra(EXTRA_AT, 0L) != 0L) ScheduleManager.reschedule(this)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -39,7 +43,17 @@ class AutoRecordActivity : ComponentActivity() {
         handled = true
         AutoRecord.syncAll(this, fromForeground = true)
         val kind = intent.getStringExtra(EXTRA_KIND)?.let { k -> ScheduleKind.entries.firstOrNull { it.name == k } }
-        if (kind != null && intent.getBooleanExtra(EXTRA_START, false)) start(kind)
+        val scheduledAt = intent.getLongExtra(EXTRA_AT, 0L)
+        if (kind != null && scheduledAt != 0L) {
+            // 1.0.8 scheduled start without an armed service: BVVR is visible right now, so the
+            // recording service is started only now, when recording really begins. A late resume
+            // (screen was locked until much later) does not start a stale recording.
+            if (AutoRecPolicy.scheduledStartStillDue(scheduledAt, System.currentTimeMillis()) &&
+                ScheduleStore.load(this, kind).startEnabled
+            ) {
+                AutoRecord.autoStart(this, kind, AutoTrigger.SCHEDULE)
+            }
+        } else if (kind != null && intent.getBooleanExtra(EXTRA_START, false)) start(kind)
         // Stay on top briefly so the services enter the foreground while BVVR is visible.
         lifecycleScope.launch {
             delay(600)
@@ -68,6 +82,15 @@ class AutoRecordActivity : ComponentActivity() {
         private const val EXTRA_KIND = "kind"
         private const val EXTRA_START = "start"
         private const val KEY_HANDLED = "handled"
+        private const val EXTRA_AT = "scheduled_at"
+
+        /** 1.0.8: the alarm-clock operation of a schedule's auto start (see ScheduleManager). */
+        fun scheduledIntent(context: Context, kind: ScheduleKind, at: Long): Intent =
+            Intent(context, AutoRecordActivity::class.java)
+                .setAction("com.bvvr.icc.autorec.SCHEDULED." + kind.name)
+                .putExtra(EXTRA_KIND, kind.name)
+                .putExtra(EXTRA_AT, at)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
 
         fun intent(context: Context, kind: ScheduleKind?, start: Boolean): Intent =
             Intent(context, AutoRecordActivity::class.java)

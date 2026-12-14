@@ -3,7 +3,7 @@
 Lightweight native Android voice recorder (Kotlin). Records reliably in the background and with the screen locked, using a microphone-type foreground service. Local storage only: no login, no internet, no cloud.
 
 - **Package:** `com.bvvr.icc`
-- **Version:** 1.0.7 (versionCode 8) — see the release notes below
+- **Version:** 1.0.8 (versionCode 9) — see the release notes below
 - **minSdk 26 · targetSdk 35**
 - **Release files:** [`release/1.0.7`](release/1.0.7) (latest signed APK); older releases in [`release/`](release)
 - **Design system:** [`design.md`](design.md)
@@ -207,3 +207,13 @@ Notification privacy controls in Profile → Privacy, below Hide App Icon (three
 One central policy, `notify/NotificationPrivacy.kt`, decides for every notification: **show**, **suppress** (regular notifications are not posted and already-shown ones are cancelled at once and on app start) or **minimise**. Foreground-service notifications for the microphone, camera and media playback are required by Android while those services run, so they are never removed: with their group hidden they switch to a silent, minimum-importance "BVVR · Running" notification on a private channel, with no timer, file name, camera details or buttons, hidden on the lock screen and without a badge. Android's own microphone / camera privacy indicator cannot be hidden by apps. Recording, Auto record scheduling and service lifecycles are unchanged; all toggles default to off, so 1.0.6 behaviour is kept until changed.
 
 Tests: `NotificationPrivacyTest` covers all 8 toggle combinations for every notification, persistence across restarts and upgrade defaults. All 77 unit tests pass; `lintRelease` reports 0 errors.
+
+## 1.0.8 (2026-12-14)
+
+Goal: with a Profile → Privacy switch ON, BVVR posts **no** notification and **no** toast of that kind at all. Switches (unchanged keys in `bvvr_prefs`, default OFF, read at post time so changes apply immediately): **Hide Audio Notifications**, **Hide Video Notifications**, **Hide Other Notifications**.
+
+- **One gate** (`notify/NotificationPrivacy.kt`, `NotifKind` × `NotifEvent`): every non-mandatory `notify()` goes through `NotificationPrivacy.post`, every recording foreground notification through `decorate`, every background / recording toast through `NotificationPrivacy.toast`. A hidden notification is not posted (and a showing one is cancelled). Audio / Video switches cover their recorder's notifications and toasts; Auto record / scheduler messages (armed, started, scheduled, failure) are hidden by their media switch **or** Hide Other; the re-arm reminder and scheduler toasts by Hide Other.
+- **No idle armed service when hidden.** The "Audio / Video auto record armed — Next at …" foreground service only runs while its notification is allowed. With the switch ON it is stopped at once, and the schedule's auto start becomes an exact alarm clock (`setAlarmClock`, needs "Alarms & reminders" / `canScheduleExactAlarms`) that opens the invisible Auto record screen at the start time; BVVR is then visible, so the microphone / camera service is started only when recording really begins. Without exact-alarm access the broadcast alarm is used, and where Android forbids a background microphone / camera start (Android 11+, app not visible) the start fails gracefully — with a failure notification only when its switches are OFF. Boot / package-replaced / time-change rescheduling is unchanged.
+- **Mandatory notification only while recording.** Android requires a visible foreground notification while the microphone / camera records (`startForeground`, types microphone / camera|microphone declared for Android 14+). BVVR never bypasses it: with the switch ON it is one silent minimal "BVVR" notification on the recorder's own id, and only for the duration of the recording. The playback service and its notification are not started while Hide Audio is ON (playback runs in the app).
+- **Duplicates fixed.** Stable ids per type (`NotifIds`); armed and recording share the service's single foreground id and updates reuse it; no "Auto record started" notification next to the recording notification; stale notifications are cancelled on state changes and app start; repeated arm requests are debounced; all channels are created once, centrally. The two identical "BVVR · Running" notifications of 1.0.7 (the minimised audio + video armed services, auto-grouped by Android under a "BVVR" summary) no longer exist.
+

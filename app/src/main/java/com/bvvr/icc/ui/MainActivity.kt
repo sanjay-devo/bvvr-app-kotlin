@@ -28,6 +28,9 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.bvvr.icc.R
 import com.bvvr.icc.autorec.AutoRecord
+import com.bvvr.icc.player.AudioPlayer
+import com.bvvr.icc.player.PlaybackService
+import com.bvvr.icc.schedule.ScheduleManager
 import com.bvvr.icc.data.RecordingEntity
 import com.bvvr.icc.databinding.ActivityMainBinding
 import com.bvvr.icc.databinding.ItemRecentBinding
@@ -76,7 +79,7 @@ class MainActivity : AppCompatActivity() {
             when {
                 // Audio and video recording share the microphone: one at a time.
                 VideoRecorderController.state.value.isActive ->
-                    android.widget.Toast.makeText(this, R.string.err_video_active, android.widget.Toast.LENGTH_SHORT).show()
+                    NotificationPrivacy.toast(this, NotifCategory.AUDIO, R.string.err_video_active) // recording toast: gated
                 hasMic() -> RecorderController.start(this)
                 else -> updatePermissionUi()
             }
@@ -192,7 +195,9 @@ class MainActivity : AppCompatActivity() {
         }
         p.rowHideIcon.setOnClickListener { p.switchHideIcon.toggle() }
 
-        // 1.0.7: Notification privacy. Saved in bvvr_prefs and applied at once (NotificationPrivacy).
+        // Notification privacy (1.0.7, reworked in 1.0.8). Saved in bvvr_prefs (default OFF) and applied
+        // at once: hidden notifications are not posted, the idle armed service stops / re-arms, and the
+        // schedule alarms switch between the armed-service and alarm-clock forms.
         val privacy = NotificationPrivacy.load(this)
         listOf(
             Triple(p.switchHideAudioNotif, p.rowHideAudioNotif, NotifCategory.AUDIO),
@@ -203,11 +208,12 @@ class MainActivity : AppCompatActivity() {
             sw.setOnCheckedChangeListener { _, hide ->
                 if (NotificationPrivacy.load(this).hides(category) == hide) return@setOnCheckedChangeListener // programmatic sync
                 NotificationPrivacy.setHidden(this, category, hide)
+                ScheduleManager.reschedule(this)
+                AutoRecord.syncAll(this, fromForeground = true) // visible: disarm when hidden, re-arm when shown
+                if (category == NotifCategory.AUDIO && !hide && AudioPlayer.state.value.playing) PlaybackService.ensureRunning(this)
                 if (category != NotifCategory.OTHER) {
-                    Toast.makeText(
-                        this, if (hide) R.string.notifications_hidden_toast else R.string.notifications_shown_toast,
-                        Toast.LENGTH_SHORT,
-                    ).show()
+                    // Gated like every other toast: shown only when this switch is OFF.
+                    NotificationPrivacy.toast(this, category, if (hide) R.string.notifications_hidden_toast else R.string.notifications_shown_toast)
                 }
             }
             row.setOnClickListener { sw.toggle() }
