@@ -236,20 +236,12 @@ class MainActivity : AppCompatActivity() {
         p.rowOverlayPermission.setOnClickListener {
             runCatching { startActivity(OverlayLauncher.settingsIntent(this)) }.onFailure { openAppSettings() }
         }
-        updateOverlayRow()
-    }
-
-    private fun updateOverlayRow() {
-        binding.profilePage.textOverlayPermission.setText(
-            if (OverlayLauncher.canUse(this)) R.string.overlay_permission_on else R.string.overlay_permission_off
-        )
     }
 
     override fun onResume() {
         super.onResume()
         // Re-check every time the app returns to the foreground (e.g. back from Settings).
         updatePermissionUi()
-        updateOverlayRow()
         BvvrWidget.updateAll(this) // reflect permission changes on the widget
         // 1.0.5: BVVR is visible — re-arm auto record if Android stopped it (reboot, update, killed).
         AutoRecord.syncAll(this, fromForeground = true)

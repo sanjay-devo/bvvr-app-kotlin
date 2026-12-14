@@ -251,14 +251,6 @@
                             android:text="@string/hide_app_icon"
                             android:textColor="@color/text_primary"
                             android:textSize="16sp" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:text="@string/hide_app_icon_summary"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="13sp" />
                     </LinearLayout>
 
                     <com.google.android.material.materialswitch.MaterialSwitch
@@ -307,14 +299,6 @@
                             android:text="@string/hide_audio_notifications"
                             android:textColor="@color/text_primary"
                             android:textSize="16sp" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:text="@string/hide_audio_notifications_summary"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="13sp" />
                     </LinearLayout>
 
                     <com.google.android.material.materialswitch.MaterialSwitch
@@ -363,14 +347,6 @@
                             android:text="@string/hide_video_notifications"
                             android:textColor="@color/text_primary"
                             android:textSize="16sp" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:text="@string/hide_video_notifications_summary"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="13sp" />
                     </LinearLayout>
 
                     <com.google.android.material.materialswitch.MaterialSwitch
@@ -419,14 +395,6 @@
                             android:text="@string/hide_other_notifications"
                             android:textColor="@color/text_primary"
                             android:textSize="16sp" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:text="@string/hide_other_notifications_summary"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="13sp" />
                     </LinearLayout>
 
                     <com.google.android.material.materialswitch.MaterialSwitch
