@@ -64,6 +64,8 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        // 1.0.8: Robolectric tests (notification / toast gate, boot rescheduling) need merged resources.
+        unitTests.isIncludeAndroidResources = true
     }
     lint {
         abortOnError = false
@@ -100,4 +102,6 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.org.json)
+    // 1.0.8: JVM Android tests for SDK 34 / 35 / 36 (SDK 35+ android-all jars need a Java 21 test JVM).
+    testImplementation(libs.robolectric)
 }

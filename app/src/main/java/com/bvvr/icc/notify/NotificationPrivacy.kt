@@ -183,6 +183,7 @@ object NotificationPrivacy {
     const val CHANNEL_ARMED = "bvvr_autorec_armed"
     const val CHANNEL_PLAYBACK = "bvvr_playback"
 
+    private val FGS_EVENTS = setOf(NotifEvent.RECORDING, NotifEvent.ARMED, NotifEvent.PLAYBACK, NotifEvent.DUPLICATE)
     private val listeners = CopyOnWriteArraySet<() -> Unit>()
     private val main by lazy { Handler(Looper.getMainLooper()) }
     private val channelsCreated = AtomicBoolean(false)
@@ -232,7 +233,9 @@ object NotificationPrivacy {
         val s = load(context)
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         NotifKind.entries
-            .filter { it.event != NotifEvent.RECORDING && it.event != NotifEvent.ARMED && it.event != NotifEvent.PLAYBACK }
+            // Foreground-service ids (recording / armed / playback, and DUPLICATE which shares the
+            // recorder's id) belong to running services and are never cancelled from here.
+            .filter { it.event !in FGS_EVENTS }
             .filter { it.event == NotifEvent.STARTED || s.treatment(it) == NotifTreatment.SUPPRESS }
             .forEach { runCatching { nm.cancel(it.id) } }
     }
@@ -251,7 +254,9 @@ object NotificationPrivacy {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return false
         return try {
             if (treatment(context, kind, fgsShowing) == NotifTreatment.SUPPRESS) {
-                nm.cancel(kind.id)
+                // Hidden: cancel what shows on that id — but a duplicate shares the running
+                // recording's id, and that mandatory notification must stay.
+                if (kind.event !in FGS_EVENTS) nm.cancel(kind.id)
                 false
             } else {
                 ensureChannels(context)
@@ -264,6 +269,7 @@ object NotificationPrivacy {
     }
 
     fun cancel(context: Context, kind: NotifKind) {
+        if (kind.event in FGS_EVENTS) return // owned by a running foreground service
         runCatching { context.getSystemService(NotificationManager::class.java)?.cancel(kind.id) }
     }
 
