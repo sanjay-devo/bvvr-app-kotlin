@@ -85,12 +85,16 @@ enum class NotifKind(val event: NotifEvent, val media: NotifCategory?, val id: I
         }
 
     /**
-     * Only the microphone / camera foreground-service notification of a recording that is really
-     * running is mandatory: Android requires startForeground() with a visible notification for it
-     * and BVVR never bypasses that. Everything else (including the idle "armed" service and the
-     * playback service, which BVVR simply does not run when hidden) can be suppressed.
+     * Foreground-service notifications Android makes mandatory (startForeground() must get one):
+     * - RECORDING: the microphone / camera notification while a recording is really running;
+     * - ARMED (1.0.9): the idle armed Auto record service. It is the only legal way for Android 11-16
+     *   to let BVVR start the microphone / camera later from the background (alarm, charger), so it
+     *   keeps running while its switch is ON — its notification is then minimised (silent, MIN,
+     *   secret on the lock screen, no icon / badge), never suppressed (that would stop auto record).
+     * Everything else (including the playback service, which BVVR does not run when hidden) can be
+     * suppressed.
      */
-    val mandatory: Boolean get() = event == NotifEvent.RECORDING
+    val mandatory: Boolean get() = event == NotifEvent.RECORDING || event == NotifEvent.ARMED
 
     companion object {
         fun armed(video: Boolean) = if (video) VIDEO_ARMED else AUDIO_ARMED
@@ -148,8 +152,15 @@ data class NotifPrivacySettings(
     /** Toast gate: a toast of a hidden category is not shown. */
     fun allowsToast(category: NotifCategory): Boolean = !hides(category)
 
-    /** The idle armed foreground service may only run while its "armed" notification may be shown. */
-    fun allowsArmedService(video: Boolean): Boolean = treatment(NotifKind.armed(video)) == NotifTreatment.SHOW
+    /**
+     * 1.0.9: the idle armed foreground service always may run (its notification is mandatory and is
+     * only minimised when hidden). 1.0.8 returned false here with a switch ON, which disarmed the
+     * service and made every background auto start impossible on Android 11-16.
+     */
+    fun allowsArmedService(video: Boolean): Boolean = treatment(NotifKind.armed(video)) != NotifTreatment.SUPPRESS
+
+    /** The armed notification is shown in its minimal private form (its switch is ON). */
+    fun armedMinimised(video: Boolean): Boolean = treatment(NotifKind.armed(video)) == NotifTreatment.MINIMIZE
 
     /** The playback foreground service (and its notification) only runs while Audio notifications are shown. */
     fun allowsPlaybackService(): Boolean = treatment(NotifKind.AUDIO_PLAYBACK) == NotifTreatment.SHOW
@@ -162,11 +173,12 @@ data class NotifPrivacySettings(
  * switch change applies immediately without a restart.
  *
  * - A hidden notification is NOT POSTED (not merely silenced), and an already-shown one is cancelled.
- * - The idle "armed" Auto record foreground service is not run at all while its notification is
- *   hidden (AlarmManager wakes BVVR instead, see ScheduleManager) — so nothing waits in the shade.
- * - The only notification that can appear with a switch ON is the one Android makes mandatory while
- *   a microphone / camera recording is actually running (startForeground with type
- *   microphone / camera). It is kept, as a single silent minimal "BVVR" notification on the same id.
+ * - The only notifications that can exist with a switch ON are the foreground-service ones Android
+ *   makes mandatory: a running microphone / camera recording, and (1.0.9) the idle armed Auto record
+ *   service while an automatic start is scheduled. Both use the single silent minimal "BVVR" form on
+ *   the service's own id, in the IMPORTANCE_MIN private channel (no status-bar icon, no sound, no
+ *   badge, hidden on the lock screen). If the user turns BVVR notifications off in Android settings
+ *   (POST_NOTIFICATIONS denied) even that is not shown, and recording still works.
  *
  * Settings live in the existing "bvvr_prefs" SharedPreferences; all default to OFF.
  */

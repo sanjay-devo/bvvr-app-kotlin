@@ -84,33 +84,34 @@ object AutoRecPolicy {
     fun shouldArm(schedule: ScheduleSettings, o: AutoRecOptions): Boolean = schedule.startEnabled || o.powerStart
 
     /**
-     * 1.0.8: the idle armed foreground service runs only when Auto record wants it AND its
-     * notification is allowed ([armedNotificationAllowed] = the Privacy switches are OFF for it).
-     * With the switch ON there is no idle foreground service; AlarmManager drives scheduled starts.
+     * Whether the idle armed foreground service runs. 1.0.9: whenever Auto record wants it —
+     * [armedServiceAllowed] is always true now (a Privacy switch ON only minimises its notification,
+     * see NotifKind.mandatory). Kept as a parameter so the policy stays explicit and testable.
      */
-    fun shouldArmService(schedule: ScheduleSettings, o: AutoRecOptions, armedNotificationAllowed: Boolean): Boolean =
-        armedNotificationAllowed && shouldArm(schedule, o)
-
-    /**
-     * 1.0.8: how a scheduled auto start is woken when no armed service may run.
-     * - ALARM_CLOCK_ACTIVITY: exact alarm clock that opens the invisible Auto record screen at the start
-     *   time; BVVR is then visible, so the microphone / camera service may start (Android 11-16).
-     * - BROADCAST: the classic exact (or inexact) broadcast alarm; used when the armed service runs, or
-     *   when exact alarms are not allowed (then the start works only if BVVR is visible or on Android ≤ 10).
-     */
-    enum class Wake { BROADCAST, ALARM_CLOCK_ACTIVITY }
+    fun shouldArmService(schedule: ScheduleSettings, o: AutoRecOptions, armedServiceAllowed: Boolean): Boolean =
+        armedServiceAllowed && shouldArm(schedule, o)
 
     /** A scheduled start opened late (phone locked until long after) is not started any more. */
     const val SCHEDULED_START_GRACE_MS = 2 * 60_000L
 
+    /** [scheduledAt] and [now] are both wall-clock milliseconds (System.currentTimeMillis()). */
     fun scheduledStartStillDue(scheduledAt: Long, now: Long): Boolean =
         now >= scheduledAt - 60_000L && now - scheduledAt <= SCHEDULED_START_GRACE_MS
 
-    fun startWake(armedServiceAllowed: Boolean, canExact: Boolean, sdk: Int): Wake = when {
-        armedServiceAllowed -> Wake.BROADCAST
-        sdk < Build.VERSION_CODES.R -> Wake.BROADCAST // no while-in-use rule: the receiver starts it directly
-        canExact -> Wake.ALARM_CLOCK_ACTIVITY
-        else -> Wake.BROADCAST
+    /**
+     * 1.0.9 recovery when the armed service is NOT running on Android 11+ (killed, reboot, update):
+     * - OVERLAY_ACTIVITY: "Display over other apps" is granted → BVVR may start its invisible Auto record
+     *   screen from the background (SYSTEM_ALERT_WINDOW is a background-activity-start exemption; a
+     *   1-px transparent overlay is shown meanwhile for the Android 15+ visible-window rules). That
+     *   screen arms the service (and starts a due recording) from the foreground — no notification.
+     * - NOTIFICATION: otherwise the re-arm / Start notification, which obeys the Privacy gate.
+     */
+    enum class Recovery { NONE, OVERLAY_ACTIVITY, NOTIFICATION }
+
+    fun recovery(sdk: Int, overlayGranted: Boolean): Recovery = when {
+        sdk < Build.VERSION_CODES.R -> Recovery.NONE // Android ≤ 10 arms / starts directly from the background
+        overlayGranted -> Recovery.OVERLAY_ACTIVITY
+        else -> Recovery.NOTIFICATION
     }
 
     enum class StartPath {

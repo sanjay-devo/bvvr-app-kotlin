@@ -245,7 +245,7 @@ class VideoRecordingService : LifecycleService(), ArmedService {
     private fun arm(fgRequired: Boolean) {
         AutoRecord.armSettled(ScheduleKind.VIDEO)
         options = AutoRecPrefs.load(this, ScheduleKind.VIDEO)
-        // Includes the Privacy gate: with the armed notification hidden the service is not kept armed.
+        // 1.0.9: the Privacy switches do not disarm (they only minimise the armed notification).
         val wanted = AutoRecord.shouldArm(this, ScheduleKind.VIDEO)
         if (fgRequired && !inForeground) {
             // startForegroundService() must be answered with startForeground(), even when refusing.
@@ -299,8 +299,9 @@ class VideoRecordingService : LifecycleService(), ArmedService {
             arm(fgRequired = false)
             return
         }
-        // Android 11+: a background restart would not get camera access; say so instead of pretending.
-        if (AutoRecord.shouldArm(this, ScheduleKind.VIDEO)) AutoRecord.notifyRearm(this)
+        // Android 11+: a background restart would not get camera access; recover from a visible
+        // (invisible-window) screen where permitted, or say so (gated) instead of pretending.
+        if (AutoRecord.shouldArm(this, ScheduleKind.VIDEO)) AutoRecord.rearmFromBackground(this)
         armed = false
         leaveForeground()
     }
@@ -395,8 +396,8 @@ class VideoRecordingService : LifecycleService(), ArmedService {
     }
 
     /**
-     * A Privacy switch changed (applies at once): with the armed notification now hidden the idle
-     * armed service disarms (leaves the foreground, its notification disappears); a running
+     * A Privacy switch changed (applies at once): 1.0.9 — the idle armed service stays armed and
+     * only re-posts its notification on the SAME id in its new form (full / minimal); a running
      * recording keeps its mandatory notification, re-posted on the SAME id in its new form.
      */
     private val privacyListener: () -> Unit = {
@@ -935,6 +936,7 @@ class VideoRecordingService : LifecycleService(), ArmedService {
     } catch (e: Exception) {
         // e.g. ForegroundServiceStartNotAllowedException / SecurityException when not started from a user action.
         Log.w(TAG, "startForeground refused", e)
+        Log.w("BVVR-Auto", "video startForeground refused: ${e.javaClass.simpleName}: ${e.message}")
         false
     }
 

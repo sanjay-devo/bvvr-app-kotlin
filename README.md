@@ -3,7 +3,7 @@
 Lightweight native Android voice recorder (Kotlin). Records reliably in the background and with the screen locked, using a microphone-type foreground service. Local storage only: no login, no internet, no cloud.
 
 - **Package:** `com.bvvr.icc`
-- **Version:** 1.0.8 (versionCode 9) — see the release notes below
+- **Version:** 1.0.9 (versionCode 10) — see the release notes below
 - **minSdk 26 · targetSdk 35**
 - **Release files:** [`release/1.0.7`](release/1.0.7) (latest signed APK); older releases in [`release/`](release)
 - **Design system:** [`design.md`](design.md)
@@ -219,3 +219,16 @@ Goal: with a Profile → Privacy switch ON, BVVR posts **no** notification and *
 
 
 Tests (1.0.8): `NotificationGateRobolectricTest` (Robolectric 4.16, run on SDK 34, 35 and 36) covers all 8 switch combinations × every notification type (armed, recording, started, failure, scheduled, duplicate, playback, re-arm), the mandatory recording-FGS exception, toast gating, live switch changes, persistence across a recreated context, channels created once, and BOOT_COMPLETED / MY_PACKAGE_REPLACED rescheduling (alarm clock when hidden, broadcast alarm when shown or without exact-alarm access, never duplicated). SDK 35+ Robolectric jars need a Java 21 test JVM. 124 unit tests pass. Not covered: real devices / emulators (reboot, Android 14–16 background-start behaviour, OEM auto-grouping).
+
+## 1.0.9 (2026-12-14) — auto record with hidden notifications
+
+Bug (1.0.8): with Hide Audio / Hide Video (or Hide Other) ON, scheduled auto record never started on Android 14–16.
+
+Root cause: 1.0.8 stopped the idle armed foreground service when its notification was hidden and woke the schedule with `setAlarmClock()` whose operation was an **activity** PendingIntent (invisible Auto record screen). Android delivers every alarm operation with background activity launches denied (`AlarmManagerService` → `mActivityOptsRestrictBal` / `mOptsWithFgsForAlarmClock.setPendingIntentBackgroundActivityLaunchAllowed(false)`, since Android 13 and back-ported), and BVVR as creator (targetSdk 35) grants no privileges and is not visible — so the screen never opened ("Background activity launch blocked"). Even if it had, without `showWhenLocked` it would only resume after unlock and then be skipped by the 2-minute lateness check. The broadcast fallback reached `StartPath.NOTIFY`, whose notification the gate suppressed — a silent failure.
+
+Fix:
+- **The armed service always runs while Auto record is enabled** (it is the only legal way Android 11–16 let an app start the microphone / camera later from the background). With its switch ON its notification is the minimal private form: `bvvr_private` channel, IMPORTANCE_MIN (silent, no status-bar icon, collapsed, no badge), VISIBILITY_SECRET on the lock screen, no actions, on the service's single foreground id. The gate now treats ARMED like RECORDING (mandatory → minimise, never suppress).
+- **Start alarm is always the exact broadcast alarm** handled in process by the armed service (as with switches OFF). The 1.0.8 alarm clock is only cancelled (cleans up upgraded installs and its status-bar alarm icon).
+- **Zero visible notifications:** Profile → Privacy → "For zero notifications" opens Android's notification settings for BVVR. With BVVR notifications off (POST_NOTIFICATIONS denied) Android shows no foreground-service notification in the shade, and recording / auto record still work. BVVR no longer asks for the notification permission for a kind whose notifications are hidden, and the home "Allow notifications" card is not shown when both recorders' notifications are hidden.
+- **Optional "Display over other apps"** (Profile → Privacy): when the armed service is missing on Android 11+ (killed, reboot, update), BVVR opens its invisible Auto record screen from the background (SYSTEM_ALERT_WINDOW exemption, with a 1×1 transparent overlay for the Android 15+ visible-window rules) and re-arms / starts silently. Without it, the (gated) re-arm notification is used as in 1.0.8 — with the switch ON, opening BVVR once re-arms.
+- Failed automatic starts are logged with tag `BVVR-Auto` (`adb logcat -s BVVR-Auto`); failure notifications still obey the gate.

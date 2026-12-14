@@ -83,7 +83,10 @@ class AutoRecUi(
     /** An automatic start needs the microphone (and camera for video), and notifications to report it. */
     private fun requestPermissions() {
         val needed = requiredPermissions().toMutableList()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) needed += Manifest.permission.POST_NOTIFICATIONS
+        // 1.0.9: recording never needs notifications; with this kind's notifications hidden, don't ask.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !com.bvvr.icc.notify.NotificationPrivacy.load(activity).armedMinimised(kind == ScheduleKind.VIDEO)
+        ) needed += Manifest.permission.POST_NOTIFICATIONS
         val missing = needed.distinct().filter {
             ContextCompat.checkSelfPermission(activity, it) != PackageManager.PERMISSION_GRANTED
         }

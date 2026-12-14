@@ -49,16 +49,22 @@ import java.util.Calendar
  * update), an automatic start can not record on Android 11+: a clear notification says so and its
  * Start button / tap re-arms from a visible (invisible-window) screen. Nothing is faked.
  *
- * 1.0.8 notification privacy: while the "armed" notification of a kind is hidden (Profile → Privacy:
- * Hide Audio / Hide Video, or Hide Other), NO idle armed foreground service runs for it — nothing
- * waits in the notification shade. Scheduled starts are then driven by AlarmManager only (see
- * [ScheduleManager]): an alarm-clock alarm opens the invisible [AutoRecordActivity] at the start time
- * where Android permits it, and the recording foreground service is started only when the recording
- * really begins. Where Android does not permit a background microphone / camera start, the start
- * fails gracefully and a failure notification is posted only if its switches are OFF.
+ * 1.0.9 notification privacy: the armed service ALWAYS runs while Auto record is enabled. With its
+ * Privacy switch ON (Hide Audio / Hide Video / Hide Other) its notification is the minimal private
+ * form (IMPORTANCE_MIN channel: silent, no status-bar icon, no badge, secret on the lock screen) on
+ * the service's single id — Android requires a notification for a foreground service, so it can be
+ * minimised but not removed (with BVVR notifications turned off in Android settings it is not shown
+ * at all and the service still runs). 1.0.8 instead stopped the armed service when hidden and relied
+ * on an alarm-clock activity launch, which Android 13-16 always block from the background, so auto
+ * record never started with a switch ON.
+ *
+ * When the armed service is missing on Android 11+ and "Display over other apps" is granted, BVVR
+ * recovers silently through [OverlayLauncher] (see [rearmFromBackground]); otherwise the re-arm /
+ * failure notifications are used, and they obey the Privacy gate. Every failed start is logged with
+ * tag BVVR-Auto.
  */
 object AutoRecord {
-    private const val TAG = "BVVR-AutoRec"
+    private const val TAG = "BVVR-Auto"
     const val CHANNEL_ARMED = NotificationPrivacy.CHANNEL_ARMED
     private const val RC_BASE = 300
     const val NOTIF_REARM = NotifIds.REARM
@@ -87,8 +93,8 @@ object AutoRecord {
         AutoRecPolicy.shouldArm(ScheduleStore.load(context, kind), AutoRecPrefs.load(context, kind))
 
     /**
-     * Whether the idle armed foreground service should run for [kind]: Auto record is enabled AND
-     * its "armed" notification is allowed by the Privacy switches (1.0.8: no armed FGS when hidden).
+     * Whether the idle armed foreground service should run for [kind]: Auto record is enabled.
+     * 1.0.9: the Privacy switches never stop it (they only minimise its notification).
      */
     fun shouldArm(context: Context, kind: ScheduleKind): Boolean =
         AutoRecPolicy.shouldArmService(
@@ -125,7 +131,7 @@ object AutoRecord {
                         context, serviceIntent(context, kind, ACTION_ARM).putExtra(EXTRA_FG_REQUIRED, true),
                     )
                 }
-                want -> notifyRearm(context)
+                want -> rearmFromBackground(context)
                 running -> armed(kind)?.disarm()
             }
             if (!want || running || fromForeground) cancelRearmIfNotNeeded(context)
@@ -176,6 +182,7 @@ object AutoRecord {
         return when (path) {
             AutoRecPolicy.StartPath.ARMED_SERVICE -> armed(kind)?.startAuto(trigger) ?: false
             AutoRecPolicy.StartPath.DIRECT -> try {
+                Log.i(TAG, "direct start $kind")
                 ContextCompat.startForegroundService(
                     context,
                     serviceIntent(context, kind, if (kind == ScheduleKind.AUDIO) RecordingService.ACTION_START else VideoRecordingService.ACTION_START)
@@ -189,6 +196,14 @@ object AutoRecord {
                 false
             }
             AutoRecPolicy.StartPath.NOTIFY -> {
+                // Android 11+: no armed service, BVVR not visible → Android forbids a background
+                // microphone / camera foreground-service start.
+                Log.w(TAG, "autoStart $kind: armed service not running and BVVR not visible; Android blocks a background mic/camera start")
+                if (AutoRecPolicy.recovery(Build.VERSION.SDK_INT, OverlayLauncher.canUse(context)) == AutoRecPolicy.Recovery.OVERLAY_ACTIVITY &&
+                    OverlayLauncher.launch(context, AutoRecordActivity.scheduledIntent(context, kind, System.currentTimeMillis()))
+                ) {
+                    return false // the invisible screen arms and starts it from the foreground
+                }
                 notifyFailure(context, kind, AutoFailure.NOT_ARMED)
                 false
             }
@@ -233,6 +248,7 @@ object AutoRecord {
     /** A clear notification for an automatic start that did not happen. Tap / Start re-arms and starts. */
     fun notifyFailure(context: Context, kind: ScheduleKind, failure: AutoFailure) {
         val video = kind == ScheduleKind.VIDEO
+        Log.w(TAG, "auto record $kind did not start: $failure")
         // Scheduled starts that need a tap are SCHEDULED; everything else is a FAILURE. Both share the
         // kind's stable alert id, so a newer alert replaces the older one instead of stacking.
         val notifKind = when (failure) {
@@ -277,6 +293,20 @@ object AutoRecord {
         NotificationPrivacy.post(context, b.build(), notifKind)
     }
 
+    /**
+     * Auto record should be armed but the service is not running and cannot be armed from the
+     * background (Android 11+: reboot, app update, killed). With "Display over other apps" granted the
+     * invisible Auto record screen re-arms it silently; otherwise the (gated) re-arm notification.
+     */
+    fun rearmFromBackground(context: Context) {
+        Log.w(TAG, "armed service missing; recovery=" + AutoRecPolicy.recovery(Build.VERSION.SDK_INT, OverlayLauncher.canUse(context)))
+        when (AutoRecPolicy.recovery(Build.VERSION.SDK_INT, OverlayLauncher.canUse(context))) {
+            AutoRecPolicy.Recovery.OVERLAY_ACTIVITY ->
+                if (!OverlayLauncher.launch(context, AutoRecordActivity.backgroundIntent(context))) notifyRearm(context)
+            else -> notifyRearm(context)
+        }
+    }
+
     /** Auto record should be armed but cannot be from the background (reboot, update, killed). */
     fun notifyRearm(context: Context) {
         if (!NotificationPrivacy.allows(context, NotifKind.REARM)) {
@@ -305,9 +335,10 @@ object AutoRecord {
     /**
      * The armed service's own (low-priority, silent) foreground notification, on the service's
      * single foreground id (the recording notification later replaces it on the same id).
-     * 1.0.8: only used while the armed notification is allowed — with its switch ON the armed service
-     * does not run at all. (If a race starts it anyway, startForegroundService() must still be
-     * answered with startForeground(), so it is minimised and the service stops right away.)
+     * 1.0.9: with its Privacy switch ON it is the minimal private form (no schedule text, no
+     * actions, IMPORTANCE_MIN channel, secret on the lock screen) and the service KEEPS running —
+     * Android requires this notification for the foreground service that holds the microphone /
+     * camera access an automatic start needs.
      */
     fun armedNotification(context: Context, kind: ScheduleKind): Notification {
         NotificationPrivacy.ensureChannels(context)
@@ -327,8 +358,7 @@ object AutoRecord {
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
-        if (!NotificationPrivacy.load(context).allowsArmedService(kind == ScheduleKind.VIDEO)) {
-            // Race only (see above): the minimal form, on the same id; the service leaves the foreground at once.
+        if (NotificationPrivacy.load(context).armedMinimised(kind == ScheduleKind.VIDEO)) {
             return NotificationPrivacy.minimal(context, b).build()
         }
         return b.build()

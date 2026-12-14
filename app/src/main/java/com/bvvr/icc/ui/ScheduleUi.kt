@@ -141,7 +141,9 @@ class ScheduleUi(
         }.toMutableList()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(activity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-            && settings.startEnabled
+            && settings.startEnabled &&
+            // 1.0.9: recording never needs notifications; with this kind's notifications hidden, don't ask.
+            !NotificationPrivacy.load(activity).armedMinimised(kind == ScheduleKind.VIDEO)
         ) needed += Manifest.permission.POST_NOTIFICATIONS
         if (needed.isNotEmpty()) permissionLauncher.launch(needed.distinct().toTypedArray())
 

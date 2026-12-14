@@ -28,6 +28,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.bvvr.icc.R
 import com.bvvr.icc.autorec.AutoRecord
+import com.bvvr.icc.autorec.OverlayLauncher
 import com.bvvr.icc.player.AudioPlayer
 import com.bvvr.icc.player.PlaybackService
 import com.bvvr.icc.schedule.ScheduleManager
@@ -195,9 +196,9 @@ class MainActivity : AppCompatActivity() {
         }
         p.rowHideIcon.setOnClickListener { p.switchHideIcon.toggle() }
 
-        // Notification privacy (1.0.7, reworked in 1.0.8). Saved in bvvr_prefs (default OFF) and applied
-        // at once: hidden notifications are not posted, the idle armed service stops / re-arms, and the
-        // schedule alarms switch between the armed-service and alarm-clock forms.
+        // Notification privacy (1.0.7, reworked in 1.0.8 / 1.0.9). Saved in bvvr_prefs (default OFF) and
+        // applied at once: hidden notifications are not posted; the armed Auto record service keeps
+        // running and only switches its notification between the full and the minimal private form.
         val privacy = NotificationPrivacy.load(this)
         listOf(
             Triple(p.switchHideAudioNotif, p.rowHideAudioNotif, NotifCategory.AUDIO),
@@ -208,8 +209,9 @@ class MainActivity : AppCompatActivity() {
             sw.setOnCheckedChangeListener { _, hide ->
                 if (NotificationPrivacy.load(this).hides(category) == hide) return@setOnCheckedChangeListener // programmatic sync
                 NotificationPrivacy.setHidden(this, category, hide)
+                updatePermissionUi()
                 ScheduleManager.reschedule(this)
-                AutoRecord.syncAll(this, fromForeground = true) // visible: disarm when hidden, re-arm when shown
+                AutoRecord.syncAll(this, fromForeground = true) // visible: (re)arm; the notification form follows the switch
                 if (category == NotifCategory.AUDIO && !hide && AudioPlayer.state.value.playing) PlaybackService.ensureRunning(this)
                 if (category != NotifCategory.OTHER) {
                     // Gated like every other toast: shown only when this switch is OFF.
@@ -218,12 +220,36 @@ class MainActivity : AppCompatActivity() {
             }
             row.setOnClickListener { sw.toggle() }
         }
+
+        // 1.0.9: zero visible notifications = BVVR notifications off in Android settings (recording,
+        // including auto record, does not need them), and the optional overlay permission for silent
+        // auto record recovery after a restart.
+        p.rowZeroNotifHint.setOnClickListener {
+            runCatching {
+                startActivity(
+                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }.onFailure { openAppSettings() }
+        }
+        p.rowOverlayPermission.setOnClickListener {
+            runCatching { startActivity(OverlayLauncher.settingsIntent(this)) }.onFailure { openAppSettings() }
+        }
+        updateOverlayRow()
+    }
+
+    private fun updateOverlayRow() {
+        binding.profilePage.textOverlayPermission.setText(
+            if (OverlayLauncher.canUse(this)) R.string.overlay_permission_on else R.string.overlay_permission_off
+        )
     }
 
     override fun onResume() {
         super.onResume()
         // Re-check every time the app returns to the foreground (e.g. back from Settings).
         updatePermissionUi()
+        updateOverlayRow()
         BvvrWidget.updateAll(this) // reflect permission changes on the widget
         // 1.0.5: BVVR is visible — re-arm auto record if Android stopped it (reboot, update, killed).
         AutoRecord.syncAll(this, fromForeground = true)
@@ -244,7 +270,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun updatePermissionUi() {
         val micMissing = !hasMic()
-        val notifMissing = needsNotificationPermission()
+        // 1.0.9: with both recorders' notifications hidden the user may have turned BVVR notifications
+        // off on purpose (zero notifications); recording never needs them, so don't nag.
+        val privacy = NotificationPrivacy.load(this)
+        val notifMissing = needsNotificationPermission() && !(privacy.hideAudio && privacy.hideVideo)
         binding.cardMic.visibility = if (micMissing) View.VISIBLE else View.GONE
         binding.cardNotif.visibility = if (notifMissing) View.VISIBLE else View.GONE
         binding.permissionSection.visibility = if (micMissing || notifMissing) View.VISIBLE else View.GONE

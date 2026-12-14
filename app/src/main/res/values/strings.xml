@@ -274,14 +274,20 @@
     <string name="app_icon_shown">App icon restored.</string>
     <!-- 1.0.7: Privacy → notification controls -->
     <string name="hide_audio_notifications">Hide Audio Notifications</string>
-    <string name="hide_audio_notifications_summary">BVVR posts no audio notifications or toasts: no Auto record armed, started, scheduled or failure messages and no player notification. Only while a recording is actually running does Android require one minimal, silent BVVR notification.</string>
+    <string name="hide_audio_notifications_summary">BVVR posts no audio notifications or toasts: no Auto record started, scheduled or failure messages and no player notification. While audio records, or while an audio auto record waits for its start, Android requires one minimal, silent BVVR notification (no icon in the status bar, hidden on the lock screen).</string>
     <string name="hide_video_notifications">Hide Video Notifications</string>
-    <string name="hide_video_notifications_summary">BVVR posts no video notifications or toasts: no Auto record armed, started, scheduled or failure messages. Only while a recording is actually running does Android require one minimal, silent BVVR notification.</string>
+    <string name="hide_video_notifications_summary">BVVR posts no video notifications or toasts: no Auto record started, scheduled or failure messages. While video records, or while a video auto record waits for its start, Android requires one minimal, silent BVVR notification (no icon in the status bar, hidden on the lock screen).</string>
     <string name="hide_other_notifications">Hide Other Notifications</string>
     <string name="hide_other_notifications_summary">BVVR posts no scheduler, Auto record, re-arm or failure notifications or toasts.</string>
     <string name="notif_private_text">Running</string>
     <string name="notif_private_channel">Private (minimal)</string>
-    <string name="notif_private_channel_desc">The minimal notification Android requires while BVVR records with notifications hidden.</string>
-    <string name="notifications_hidden_toast">Hidden. Android still requires a minimal notification while recording.</string>
+    <string name="notif_private_channel_desc">The minimal notification Android requires while BVVR records, or waits to auto record, with notifications hidden.</string>
+    <string name="notifications_hidden_toast">Hidden. Android still requires a minimal notification while recording or waiting to auto record.</string>
     <string name="notifications_shown_toast">Notifications shown</string>
+    <!-- 1.0.9 -->
+    <string name="zero_notifications_title">For zero notifications</string>
+    <string name="zero_notifications_summary">Turn off notifications for BVVR in Android settings. Recording and auto record keep working; Android then shows nothing in the notification shade. Tap to open.</string>
+    <string name="overlay_permission_title">Display over other apps</string>
+    <string name="overlay_permission_off">Optional. Lets auto record recover silently after a restart or when Android stopped BVVR, instead of waiting until you open BVVR. Tap to allow.</string>
+    <string name="overlay_permission_on">Allowed. Auto record recovers silently after a restart or when Android stopped BVVR.</string>
 </resources>

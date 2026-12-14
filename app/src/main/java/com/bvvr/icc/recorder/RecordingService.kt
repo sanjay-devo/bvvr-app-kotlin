@@ -17,6 +17,7 @@ import android.media.AudioManager
 import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder
 import android.os.Build
+import android.util.Log
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -129,9 +130,8 @@ class RecordingService : Service(), ArmedService {
 
     /**
      * A Privacy switch changed (applies at once, no restart):
-     * - the armed notification is now hidden → disarm: an idle service leaves the foreground and
-     *   stops (its notification disappears); a running recording keeps going and the service stops
-     *   when it ends instead of returning to the armed state;
+     * - armed (1.0.9): it stays armed; only its notification is re-posted on the SAME id in its new
+     *   form (full, or minimal while hidden). It disarms only when Auto record itself is turned off;
      * - recording → the mandatory foreground notification is re-posted on the SAME id in its new
      *   form (full, or minimal while Hide Audio is ON) — never a second notification.
      */
@@ -176,7 +176,7 @@ class RecordingService : Service(), ArmedService {
     private fun arm(fgRequired: Boolean) {
         AutoRecord.armSettled(ScheduleKind.AUDIO)
         options = AutoRecPrefs.load(this, ScheduleKind.AUDIO)
-        // Includes the Privacy gate: with the armed notification hidden the service is not kept armed.
+        // 1.0.9: the Privacy switches do not disarm (they only minimise the armed notification).
         val wanted = AutoRecord.shouldArm(this, ScheduleKind.AUDIO)
         if (fgRequired && recorder == null) {
             // startForegroundService() must be answered with startForeground(), even when refusing.
@@ -228,8 +228,9 @@ class RecordingService : Service(), ArmedService {
             arm(fgRequired = false)
             return
         }
-        // Android 11+: a background restart would not get microphone access; say so instead of pretending.
-        if (AutoRecord.shouldArm(this, ScheduleKind.AUDIO)) AutoRecord.notifyRearm(this)
+        // Android 11+: a background restart would not get microphone access; recover from a visible
+        // (invisible-window) screen where permitted, or say so (gated) instead of pretending.
+        if (AutoRecord.shouldArm(this, ScheduleKind.AUDIO)) AutoRecord.rearmFromBackground(this)
         armed = false
         finishService()
     }
@@ -611,7 +612,7 @@ class RecordingService : Service(), ArmedService {
      * notification and type microphone, declared in the manifest with FOREGROUND_SERVICE_MICROPHONE)
      * while the microphone records; BVVR never bypasses that. With "Hide Audio Notifications" ON this
      * mandatory notification still appears — as a single silent minimal "BVVR" notification on
-     * [NOTIFICATION_ID] — and only while a recording runs (no idle armed service runs when hidden).
+     * [NOTIFICATION_ID] (also for the idle armed state, 1.0.9). The Privacy gate never blocks this call.
      */
     private fun startForegroundWith(n: Notification): Boolean = try {
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
@@ -619,6 +620,9 @@ class RecordingService : Service(), ArmedService {
         inForeground = true
         true
     } catch (e: Exception) {
+        // e.g. ForegroundServiceStartNotAllowedException / SecurityException (Android 14+ while-in-use
+        // rule for a microphone service started from the background). Never swallowed silently.
+        Log.w("BVVR-Auto", "audio startForeground refused", e)
         false
     }
 

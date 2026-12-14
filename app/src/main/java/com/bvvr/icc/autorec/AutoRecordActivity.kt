@@ -3,6 +3,7 @@ package com.bvvr.icc.autorec
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import com.bvvr.icc.recorder.RecorderController
@@ -27,8 +28,14 @@ class AutoRecordActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         handled = savedInstanceState?.getBoolean(KEY_HANDLED) ?: false
-        // 1.0.8: opened by the alarm-clock alarm of a schedule — arm the next occurrence right away,
-        // even if this screen never becomes visible (e.g. the phone is locked).
+        // 1.0.9: launched from the background (overlay-permission recovery): may come up over the lock
+        // screen so the start is not lost while the phone is locked. The screen is fully transparent,
+        // shows nothing and finishes within a second; the keyguard stays in place.
+        if (intent.getBooleanExtra(EXTRA_BG, false) && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+        }
+        // Opened for a scheduled start — arm the next occurrence right away, even if this screen
+        // never becomes visible (e.g. the phone is locked).
         if (savedInstanceState == null && intent.getLongExtra(EXTRA_AT, 0L) != 0L) ScheduleManager.reschedule(this)
     }
 
@@ -48,10 +55,12 @@ class AutoRecordActivity : ComponentActivity() {
             // 1.0.8 scheduled start without an armed service: BVVR is visible right now, so the
             // recording service is started only now, when recording really begins. A late resume
             // (screen was locked until much later) does not start a stale recording.
-            if (AutoRecPolicy.scheduledStartStillDue(scheduledAt, System.currentTimeMillis()) &&
-                ScheduleStore.load(this, kind).startEnabled
-            ) {
+            if (!ScheduleStore.load(this, kind).startEnabled) {
+                Log.i(TAG, "scheduled start $kind: schedule disabled meanwhile")
+            } else if (AutoRecPolicy.scheduledStartStillDue(scheduledAt, System.currentTimeMillis())) {
                 AutoRecord.autoStart(this, kind, AutoTrigger.SCHEDULE)
+            } else {
+                Log.w(TAG, "scheduled start $kind skipped: screen came up ${(System.currentTimeMillis() - scheduledAt) / 1000}s late")
             }
         } else if (kind != null && intent.getBooleanExtra(EXTRA_START, false)) start(kind)
         // Stay on top briefly so the services enter the foreground while BVVR is visible.
@@ -83,14 +92,25 @@ class AutoRecordActivity : ComponentActivity() {
         private const val EXTRA_START = "start"
         private const val KEY_HANDLED = "handled"
         private const val EXTRA_AT = "scheduled_at"
+        private const val EXTRA_BG = "from_background"
+        private const val TAG = "BVVR-Auto"
 
-        /** 1.0.8: the alarm-clock operation of a schedule's auto start (see ScheduleManager). */
+        /**
+         * A scheduled auto start opened from the background (1.0.9: overlay-permission recovery when the
+         * armed service is missing). The action is unchanged from 1.0.8 so its leftover alarm-clock
+         * PendingIntent can still be found and cancelled.
+         */
         fun scheduledIntent(context: Context, kind: ScheduleKind, at: Long): Intent =
             Intent(context, AutoRecordActivity::class.java)
                 .setAction("com.bvvr.icc.autorec.SCHEDULED." + kind.name)
                 .putExtra(EXTRA_KIND, kind.name)
                 .putExtra(EXTRA_AT, at)
+                .putExtra(EXTRA_BG, true)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
+
+        /** 1.0.9: re-arm only, opened from the background (overlay-permission recovery). */
+        fun backgroundIntent(context: Context): Intent =
+            intent(context, null, start = false).setAction("com.bvvr.icc.autorec.REARM_BG").putExtra(EXTRA_BG, true)
 
         fun intent(context: Context, kind: ScheduleKind?, start: Boolean): Intent =
             Intent(context, AutoRecordActivity::class.java)
