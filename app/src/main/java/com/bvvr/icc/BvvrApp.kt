@@ -3,6 +3,7 @@ package com.bvvr.icc
 import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import com.bvvr.icc.notify.NotificationPrivacy
 import com.bvvr.icc.data.AppDatabase
 import com.bvvr.icc.data.RecordingRepository
 import com.bvvr.icc.data.VideoRepository
@@ -39,6 +40,8 @@ class BvvrApp : Application() {
         videoRepository = VideoRepository(this, database.videoDao())
         AudioPlayer.init(this)
         createNotificationChannel()
+        NotificationPrivacy.ensurePrivateChannel(this)
+        NotificationPrivacy.cancelSuppressed(this) // 1.0.7: the Privacy toggles hold across restarts
 
         appScope.launch { repository.recover(processStart) }
         appScope.launch { videoRepository.recover(processStart) }

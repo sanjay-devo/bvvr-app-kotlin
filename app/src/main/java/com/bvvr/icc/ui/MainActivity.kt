@@ -1,5 +1,7 @@
 package com.bvvr.icc.ui
 
+import com.bvvr.icc.notify.NotifCategory
+import com.bvvr.icc.notify.NotificationPrivacy
 import android.Manifest
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
@@ -189,6 +191,27 @@ class MainActivity : AppCompatActivity() {
             }
         }
         p.rowHideIcon.setOnClickListener { p.switchHideIcon.toggle() }
+
+        // 1.0.7: Notification privacy. Saved in bvvr_prefs and applied at once (NotificationPrivacy).
+        val privacy = NotificationPrivacy.load(this)
+        listOf(
+            Triple(p.switchHideAudioNotif, p.rowHideAudioNotif, NotifCategory.AUDIO),
+            Triple(p.switchHideVideoNotif, p.rowHideVideoNotif, NotifCategory.VIDEO),
+            Triple(p.switchHideOtherNotif, p.rowHideOtherNotif, NotifCategory.OTHER),
+        ).forEach { (sw, row, category) ->
+            sw.isChecked = privacy.hides(category)
+            sw.setOnCheckedChangeListener { _, hide ->
+                if (NotificationPrivacy.load(this).hides(category) == hide) return@setOnCheckedChangeListener // programmatic sync
+                NotificationPrivacy.setHidden(this, category, hide)
+                if (category != NotifCategory.OTHER) {
+                    Toast.makeText(
+                        this, if (hide) R.string.notifications_hidden_toast else R.string.notifications_shown_toast,
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+            row.setOnClickListener { sw.toggle() }
+        }
     }
 
     override fun onResume() {

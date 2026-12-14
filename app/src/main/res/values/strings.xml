@@ -272,4 +272,16 @@
     <string name="hide_app_icon_summary">Removes BVVR from the app drawer. Open it again from Android Settings → Apps → BVVR → Open. Recordings and schedules keep working.</string>
     <string name="app_icon_hidden">App icon hidden. Open BVVR from Settings → Apps → BVVR.</string>
     <string name="app_icon_shown">App icon restored.</string>
+    <!-- 1.0.7: Privacy → notification controls -->
+    <string name="hide_audio_notifications">Hide Audio Notifications</string>
+    <string name="hide_audio_notifications_summary">Hides audio alerts and Auto record messages. While recording or playing, Android still requires a minimal, silent BVVR notification.</string>
+    <string name="hide_video_notifications">Hide Video Notifications</string>
+    <string name="hide_video_notifications_summary">Hides video alerts and Auto record messages. While recording, Android still requires a minimal, silent BVVR notification.</string>
+    <string name="hide_other_notifications">Hide All Other Notifications</string>
+    <string name="hide_other_notifications_summary">Hides every other BVVR notification, such as the re-arm reminder after a restart.</string>
+    <string name="notif_private_text">Running</string>
+    <string name="notif_private_channel">Private (minimal)</string>
+    <string name="notif_private_channel_desc">The minimal notification Android requires while BVVR records or plays with notifications hidden.</string>
+    <string name="notifications_hidden_toast">Hidden. Android still requires a minimal notification while recording.</string>
+    <string name="notifications_shown_toast">Notifications shown</string>
 </resources>

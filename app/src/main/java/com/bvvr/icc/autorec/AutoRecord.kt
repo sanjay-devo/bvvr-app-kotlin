@@ -10,6 +10,8 @@ import android.os.Build
 import android.text.format.DateFormat
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import com.bvvr.icc.notify.NotifKind
+import com.bvvr.icc.notify.NotificationPrivacy
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -197,7 +199,10 @@ object AutoRecord {
             .setContentIntent(PendingIntent.getActivity(context, RC_BASE + 1 + kind.ordinal, open, FLAGS))
             .setAutoCancel(true)
             .setTimeoutAfter(10 * 60_000L)
-        post(context, if (kind == ScheduleKind.AUDIO) NOTIF_STARTED_AUDIO else NOTIF_STARTED_VIDEO, b.build())
+        post(
+            context, if (kind == ScheduleKind.AUDIO) NOTIF_STARTED_AUDIO else NOTIF_STARTED_VIDEO, b.build(),
+            if (kind == ScheduleKind.AUDIO) NotifKind.AUDIO_AUTO_STARTED else NotifKind.VIDEO_AUTO_STARTED,
+        )
     }
 
     private fun openIntent(context: Context, kind: ScheduleKind): Intent = when (kind) {
@@ -240,7 +245,7 @@ object AutoRecord {
                 start,
             )
         }
-        post(context, kind.notificationId, b.build())
+        post(context, kind.notificationId, b.build(), if (video) NotifKind.VIDEO_SCHEDULE_ALERT else NotifKind.AUDIO_SCHEDULE_ALERT)
     }
 
     /** Auto record should be armed but cannot be from the background (reboot, update, killed). */
@@ -257,7 +262,7 @@ object AutoRecord {
             .setContentIntent(tap)
             .setAutoCancel(true)
             .addAction(R.drawable.ic_notification, context.getString(R.string.autorec_rearm_action), tap)
-        post(context, NOTIF_REARM, b.build())
+        post(context, NOTIF_REARM, b.build(), NotifKind.REARM)
     }
 
     private fun cancelRearmIfNotNeeded(context: Context) {
@@ -273,7 +278,7 @@ object AutoRecord {
             context, RC_BASE + 50 + kind.ordinal,
             Intent(context, settings).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), FLAGS,
         )
-        return NotificationCompat.Builder(context, CHANNEL_ARMED)
+        val b = NotificationCompat.Builder(context, CHANNEL_ARMED)
             .setSmallIcon(if (kind == ScheduleKind.AUDIO) R.drawable.ic_notification else R.drawable.ic_videocam)
             .setContentTitle(context.getString(if (kind == ScheduleKind.AUDIO) R.string.autorec_armed_audio else R.string.autorec_armed_video))
             .setContentText(nextLabel(context, kind))
@@ -284,7 +289,10 @@ object AutoRecord {
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
-            .build()
+        // 1.0.7: mandatory foreground notification — minimised (never removed) when its category is hidden.
+        return NotificationPrivacy.decorate(
+            context, b, if (kind == ScheduleKind.AUDIO) NotifKind.AUDIO_ARMED else NotifKind.VIDEO_ARMED,
+        ).build()
     }
 
     /** "Next at 10:00" / "Next at Mon 10:00" / "Starts when the charger is connected". */
@@ -308,12 +316,9 @@ object AutoRecord {
         return context.getString(if (o.powerStart) R.string.autorec_on_charging else R.string.autorec_waiting)
     }
 
-    private fun post(context: Context, id: Int, n: Notification) {
-        try {
-            context.getSystemService(NotificationManager::class.java).notify(id, n)
-        } catch (_: SecurityException) {
-            // POST_NOTIFICATIONS denied: nothing can be shown.
-        }
+    /** 1.0.7: every Auto record notification goes through the central privacy policy. */
+    private fun post(context: Context, id: Int, n: Notification, kind: NotifKind) {
+        NotificationPrivacy.post(context, id, n, kind)
     }
 
     private fun ensureStatusChannel(context: Context) {

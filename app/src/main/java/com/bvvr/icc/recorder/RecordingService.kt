@@ -25,6 +25,8 @@ import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import com.bvvr.icc.notify.NotifKind
+import com.bvvr.icc.notify.NotificationPrivacy
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.bvvr.icc.BvvrApp
@@ -121,6 +123,15 @@ class RecordingService : Service(), ArmedService {
         audioManager = getSystemService(AudioManager::class.java)
         options = AutoRecPrefs.load(this, ScheduleKind.AUDIO)
         registerPowerReceiver()
+        NotificationPrivacy.addListener(privacyListener)
+    }
+
+    /** 1.0.7: a Privacy toggle changed — re-post the foreground notification in its new form. */
+    private val privacyListener: () -> Unit = {
+        if (inForeground) {
+            if (recorder != null) updateNotification()
+            else if (armed) notify(AutoRecord.armedNotification(this, ScheduleKind.AUDIO))
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -500,6 +511,7 @@ class RecordingService : Service(), ArmedService {
     }
 
     override fun onDestroy() {
+        NotificationPrivacy.removeListener(privacyListener)
         if (recorder != null) stopRecording(R.string.saved)
         armed = false
         if (armedInstance === this) armedInstance = null
@@ -636,7 +648,8 @@ class RecordingService : Service(), ArmedService {
                 .setShowWhen(true)
                 .setWhen(System.currentTimeMillis() - state.elapsedMs())
         }
-        return builder.build()
+        // 1.0.7: mandatory microphone notification — minimised (never removed) when Audio is hidden.
+        return NotificationPrivacy.decorate(this, builder, NotifKind.AUDIO_RECORDING).build()
     }
 
     private fun toast(@StringRes res: Int) {

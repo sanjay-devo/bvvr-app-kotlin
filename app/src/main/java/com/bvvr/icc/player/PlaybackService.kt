@@ -1,6 +1,9 @@
 package com.bvvr.icc.player
 
 import android.app.Notification
+import com.bvvr.icc.notify.NotifKind
+import com.bvvr.icc.notify.NotifTreatment
+import com.bvvr.icc.notify.NotificationPrivacy
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -77,6 +80,16 @@ class PlaybackService : Service() {
         )
         noisyRegistered = true
         scope.launch { AudioPlayer.state.collect { onPlayerState(it) } }
+        NotificationPrivacy.addListener(privacyListener)
+    }
+
+    /** 1.0.7: a Privacy toggle changed — re-post the playback notification in its new form. */
+    private val privacyListener: () -> Unit = {
+        val st = AudioPlayer.state.value
+        if (st.recordingId >= 0 && AudioPlayer.hasLoaded()) {
+            lastNotified = null
+            goForeground(buildNotification(st))
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -143,6 +156,21 @@ class PlaybackService : Service() {
 
     private fun buildNotification(st: PlayerState): Notification {
         val playing = st.playing
+        // 1.0.7: Audio hidden — the mandatory media-playback notification becomes the minimal,
+        // silent one: no file name, no media controls (so no lock-screen / Quick Settings player).
+        if (NotificationPrivacy.treatment(this, NotifKind.AUDIO_PLAYBACK) != NotifTreatment.SHOW) {
+            val m = NotificationPrivacy.minimalPlatform(this, Notification.Builder(this, NotificationPrivacy.CHANNEL_PRIVATE))
+                .setOngoing(playing)
+                .setCategory(Notification.CATEGORY_SERVICE)
+                .setDeleteIntent(action(ACTION_CLOSE, 5))
+            if (st.recordingId >= 0) {
+                val open = Intent(this, DetailsActivity::class.java).putExtra(DetailsActivity.EXTRA_ID, st.recordingId)
+                TaskStackBuilder.create(this).addNextIntentWithParentStack(open)
+                    .getPendingIntent(6, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                    ?.let { m.setContentIntent(it) }
+            }
+            return m.build()
+        }
         val b = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title(st))
@@ -215,6 +243,7 @@ class PlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        NotificationPrivacy.removeListener(privacyListener)
         running = false
         scope.cancel()
         if (noisyRegistered) unregisterReceiver(noisyReceiver)

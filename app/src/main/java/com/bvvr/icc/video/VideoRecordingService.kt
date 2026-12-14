@@ -42,6 +42,8 @@ import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import com.bvvr.icc.notify.NotifKind
+import com.bvvr.icc.notify.NotificationPrivacy
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
@@ -184,6 +186,7 @@ class VideoRecordingService : LifecycleService(), ArmedService {
         }
         options = AutoRecPrefs.load(this, ScheduleKind.VIDEO)
         registerPowerReceiver()
+        NotificationPrivacy.addListener(privacyListener)
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
             try {
@@ -388,7 +391,16 @@ class VideoRecordingService : LifecycleService(), ArmedService {
         if (recording == null && !pendingStart) leaveForeground()
     }
 
+    /** 1.0.7: a Privacy toggle changed — re-post the foreground notification in its new form. */
+    private val privacyListener: () -> Unit = {
+        if (inForeground) {
+            if (recording != null || pendingStart) updateNotification()
+            else if (armed) notifyFg(AutoRecord.armedNotification(this, ScheduleKind.VIDEO))
+        }
+    }
+
     override fun onDestroy() {
+        NotificationPrivacy.removeListener(privacyListener)
         // The system or a stopService() is destroying us mid-recording: stop so CameraX finalises
         // a playable file (finalisation completes asynchronously; the row is completed on the app scope).
         if (recording != null) stopRecording(R.string.video_saved, requested = true)
@@ -957,7 +969,7 @@ class VideoRecordingService : LifecycleService(), ArmedService {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val camera = getString(if (s.front) R.string.camera_front else R.string.camera_back)
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val b = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_videocam)
             .setContentTitle(getString(R.string.video_notif_recording))
             .setContentText("$camera · ${s.quality.label} · ${s.aspect.label}")
@@ -972,7 +984,8 @@ class VideoRecordingService : LifecycleService(), ArmedService {
             .setShowWhen(true)
             .setWhen(System.currentTimeMillis() - s.elapsedMs())
             .addAction(R.drawable.ic_stop, getString(R.string.stop_recording), stop)
-            .build()
+        // 1.0.7: mandatory camera notification — minimised (never removed) when Video is hidden.
+        return NotificationPrivacy.decorate(this, b, NotifKind.VIDEO_RECORDING).build()
     }
 
     // ---------------------------------------------------------------- helpers

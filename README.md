@@ -3,9 +3,9 @@
 Lightweight native Android voice recorder (Kotlin). Records reliably in the background and with the screen locked, using a microphone-type foreground service. Local storage only: no login, no internet, no cloud.
 
 - **Package:** `com.bvvr.icc`
-- **Version:** 1.0.6 (versionCode 7) — see the release notes below
+- **Version:** 1.0.7 (versionCode 8) — see the release notes below
 - **minSdk 26 · targetSdk 35**
-- **Release files:** [`release/1.0.6`](release/1.0.6) (latest signed APK); older releases in [`release/`](release)
+- **Release files:** [`release/1.0.7`](release/1.0.7) (latest signed APK); older releases in [`release/`](release)
 - **Design system:** [`design.md`](design.md)
 
 ## Features
@@ -195,3 +195,15 @@ Release: `release/1.0.5/BVVR-1.0.5.apk`, checksum in `release/1.0.5/SHA256SUMS.t
 - Built, R8-minified and signed with the BVVR release key (same certificate as 1.0.0–1.0.5, installs as an update).
 - Not tested on a physical device here: real 480p output on your phone, launcher icon refresh timing.
 
+
+## 1.0.7 (2026-12-14)
+
+Notification privacy controls in Profile → Privacy, below Hide App Icon (three MaterialSwitch rows, saved in `bvvr_prefs`):
+
+- **Hide Audio Notifications** (`notif_hide_audio`): audio Auto record started / failure alerts, the audio recording, armed and playback notifications.
+- **Hide Video Notifications** (`notif_hide_video`): video Auto record started / failure alerts, the video recording and armed notifications.
+- **Hide All Other Notifications** (`notif_hide_other`): every remaining notification (the "re-arm Auto record" reminder; new notifications default to this group).
+
+One central policy, `notify/NotificationPrivacy.kt`, decides for every notification: **show**, **suppress** (regular notifications are not posted and already-shown ones are cancelled at once and on app start) or **minimise**. Foreground-service notifications for the microphone, camera and media playback are required by Android while those services run, so they are never removed: with their group hidden they switch to a silent, minimum-importance "BVVR · Running" notification on a private channel, with no timer, file name, camera details or buttons, hidden on the lock screen and without a badge. Android's own microphone / camera privacy indicator cannot be hidden by apps. Recording, Auto record scheduling and service lifecycles are unchanged; all toggles default to off, so 1.0.6 behaviour is kept until changed.
+
+Tests: `NotificationPrivacyTest` covers all 8 toggle combinations for every notification, persistence across restarts and upgrade defaults. All 77 unit tests pass; `lintRelease` reports 0 errors.
