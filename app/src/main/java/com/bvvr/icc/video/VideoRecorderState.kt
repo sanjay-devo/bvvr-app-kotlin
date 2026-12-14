@@ -54,16 +54,30 @@ object VideoRecorderController {
     }
 }
 
-/** Basic quality choice; CameraX falls back to a lower supported quality when needed. */
-enum class VideoQuality(val label: String, val description: String) {
-    SD("SD", "480p"),
-    HD("HD", "720p"),
-    FHD("FHD", "1080p");
+/**
+ * Basic quality choice.
+ *
+ * 1.0.6: each quality also has its own target video bitrate, so the file size follows the chosen
+ * quality (1.0.5 used the device's camcorder default, e.g. ~17 Mbps, for every quality). When the
+ * device cannot record the exact resolution, CameraX falls back to the *nearest* supported one
+ * (lower first), see [fallbackOrder].
+ */
+enum class VideoQuality(val label: String, val description: String, val videoBitRate: Int) {
+    SD("SD", "480p", 2_000_000),
+    HD("HD", "720p", 5_000_000),
+    FHD("FHD", "1080p", 10_000_000);
 
     fun cameraXQuality(): Quality = when (this) {
         SD -> Quality.SD
         HD -> Quality.HD
         FHD -> Quality.FHD
+    }
+
+    /** Requested quality first, then the nearest lower ones, then the nearest higher ones. */
+    fun fallbackOrder(): List<VideoQuality> {
+        val lower = entries.filter { it.ordinal < ordinal }.reversed()
+        val higher = entries.filter { it.ordinal > ordinal }
+        return listOf(this) + lower + higher
     }
 
     companion object {

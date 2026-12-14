@@ -408,6 +408,14 @@ class VideoRecordingService : LifecycleService(), ArmedService {
     fun attachPreview(provider: Preview.SurfaceProvider, displayRotation: Int) {
         surfaceProvider = provider
         previewDisplayRotation = displayRotation
+        // 1.0.6: the camera screen always opens with the saved default settings (Video settings page).
+        if (recording == null && !pendingStart) {
+            val s = VideoPrefs.read(this)
+            val changed = s.front != front || s.quality != quality || s.aspect != aspect
+            applySettings(s)
+            publish(state().copy(front = front, quality = quality, aspect = aspect))
+            if (changed) preview = null // force a rebind with the new settings
+        }
         val p = preview
         if (p != null) {
             p.targetRotation = displayRotation
@@ -484,14 +492,18 @@ class VideoRecordingService : LifecycleService(), ArmedService {
     }
 
     /**
-     * Widget / notification starts happen without the camera screen: pick up the latest saved
-     * settings (they may have changed since this service was created) and rebind when needed.
+     * Picks up the latest saved settings before a start (Auto record, widget, notification, camera
+     * screen) and rebinds when needed. 1.0.6: also when the camera screen is showing — a long-lived
+     * (armed) service kept the quality it was created with when the Video settings page changed it.
      */
     private fun reloadSettingsIfHeadless() {
-        if (surfaceProvider != null || recording != null) return
+        if (recording != null) return
+        val screenTorch = torchWanted
         val s = VideoPrefs.read(this)
         val rebind = s.front != front || s.quality != quality || s.aspect != aspect
         applySettings(s)
+        // The torch toggled on the camera screen wins over the saved default while that screen shows.
+        if (surfaceProvider != null) torchWanted = screenTorch
         publish(state().copy(front = front, quality = quality, aspect = aspect))
         if ((rebind || videoCapture == null) && cameraProvider != null) bindUseCases() else applyTorch()
     }
@@ -530,11 +542,21 @@ class VideoRecordingService : LifecycleService(), ArmedService {
                 }
                 publish(state().copy(front = front))
             }
+            // 1.0.6 fix: the chosen quality is honoured for every start (camera screen, widget, Auto record).
+            // - Codec capabilities: devices whose camcorder profiles lack 480p (many recent phones) can still
+            //   record real SD instead of silently jumping to HD.
+            // - Fallback is relative to the *chosen* quality (1.0.5 used lowerQualityOrHigherThan(SD), so any
+            //   unsupported choice ended up as HD).
+            // - A per-quality bitrate keeps the file size in line with the quality.
+            val qualitySelector = QualitySelector.fromOrderedList(
+                quality.fallbackOrder().map { it.cameraXQuality() },
+                FallbackStrategy.lowerQualityOrHigherThan(quality.cameraXQuality()),
+            )
             val recorder = Recorder.Builder()
-                .setQualitySelector(
-                    QualitySelector.from(quality.cameraXQuality(), FallbackStrategy.lowerQualityOrHigherThan(Quality.SD))
-                )
+                .setVideoCapabilitiesSource(Recorder.VIDEO_CAPABILITIES_SOURCE_CODEC_CAPABILITIES)
+                .setQualitySelector(qualitySelector)
                 .setAspectRatio(aspect.cameraXRatio())
+                .setTargetVideoEncodingBitRate(quality.videoBitRate)
                 .build()
             val vc = VideoCapture.Builder(recorder)
                 .setTargetRotation(recordingRotation())

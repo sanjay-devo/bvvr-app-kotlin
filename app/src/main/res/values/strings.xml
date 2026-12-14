@@ -266,4 +266,10 @@
     <string name="autorec_rearm_title">Auto record is paused</string>
     <string name="autorec_rearm_text">Android stopped BVVR\'s auto record service (restart, update or battery saver). Tap to re-arm so scheduled recordings start by themselves.</string>
     <string name="autorec_rearm_action">Re-arm</string>
+    <!-- 1.0.6: Hide App Icon -->
+    <string name="privacy_section">Privacy</string>
+    <string name="hide_app_icon">Hide App Icon</string>
+    <string name="hide_app_icon_summary">Removes BVVR from the app drawer. Open it again from Android Settings → Apps → BVVR → Open. Recordings and schedules keep working.</string>
+    <string name="app_icon_hidden">App icon hidden. Open BVVR from Settings → Apps → BVVR.</string>
+    <string name="app_icon_shown">App icon restored.</string>
 </resources>

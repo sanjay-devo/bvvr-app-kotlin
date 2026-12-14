@@ -3,15 +3,15 @@
 Lightweight native Android voice recorder (Kotlin). Records reliably in the background and with the screen locked, using a microphone-type foreground service. Local storage only: no login, no internet, no cloud.
 
 - **Package:** `com.bvvr.icc`
-- **Version:** 1.0.4 (versionCode 5) — see the release notes below
+- **Version:** 1.0.6 (versionCode 7) — see the release notes below
 - **minSdk 26 · targetSdk 35**
-- **Release files:** [`release/1.0.4`](release/1.0.4) (latest signed APK); older releases in [`release/`](release)
+- **Release files:** [`release/1.0.6`](release/1.0.6) (latest signed APK); older releases in [`release/`](release)
 - **Design system:** [`design.md`](design.md)
 
 ## Features
 - Start, pause, resume and stop with a live timer and status indicator
 - Background / locked-screen recording through a foreground service (`foregroundServiceType="microphone"`) with an ongoing notification and a **Stop Recording** action
-- Automatic save on stop, M4A (AAC, 44.1 kHz mono, 128 kbps)
+- Automatic save on stop, M4A (AAC, 24 kHz mono, 48 kbps; recordings from 1.0.5 and earlier at 44.1 kHz / 128 kbps still play)
 - Default names `dd-MM-yyyy_hh.mm.ss-a` (e.g. `13-12-2026_05.16.59-PM.m4a`), never overwritten
 - Rename (file and metadata together; original start/end times preserved)
 - Recordings list (newest first) with independently expandable cards and inline play/pause
@@ -160,3 +160,38 @@ New permission: `WAKE_LOCK` (normal). No existing setting, schedule, file or dat
 **Not tested on a device or emulator:** everything at runtime — armed-service retention of mic/camera access on Android 11/14/15/16, scheduled starts with the app closed / screen off / Doze, OEM battery savers killing the armed service, boot / update / clock-change behaviour, charger start/stop, continuous segment rotation and error restart, wake lock, camera-in-use and low-storage notifications, the new widget, torch, aspect/orientation output, details swipe, and the new settings section's look in light/dark.
 
 Release: `release/1.0.5/BVVR-1.0.5.apk`, checksum in `release/1.0.5/SHA256SUMS.txt`.
+
+## 1.0.6 (2026-12-14)
+
+### Fix: chosen video quality ignored (Auto record and everywhere else)
+- **Root cause:** the CameraX `QualitySelector` fell back with `lowerQualityOrHigherThan(Quality.SD)`, and the
+  Recorder only knew the qualities in the phone's camcorder profiles. On phones without a 480p profile the
+  chosen SD (and any other unsupported choice) silently became **HD 720p**, at the device's default bitrate
+  (~17 Mbps, ~125 MB per minute). This hit Auto record, the widget and the camera screen alike.
+- Recorder now uses `VIDEO_CAPABILITIES_SOURCE_CODEC_CAPABILITIES`, so SD 480p can be recorded when the
+  camera and encoder support it even without a camcorder profile.
+- Fallback is relative to the chosen quality: chosen → nearest lower → nearest higher.
+- Per-quality target video bitrate: SD 2 Mbps, HD 5 Mbps, FHD 10 Mbps (≈15 / 38 / 75 MB per minute).
+- A long-running (armed) video service now re-reads the saved Video settings before every start and when the
+  camera screen opens, so the Settings page, the camera page and Auto record always use the same defaults.
+  A torch toggled on the camera screen is kept for that session.
+
+### Audio format
+- `RecordingService.kt`: M4A (MPEG-4 container, AAC encoder), **mono, 24 kHz, 48 kbps**
+  (≈21.6 MB per hour, was ≈57.6 MB per hour at 44.1 kHz / 128 kbps). Speech stays clear.
+- Older recordings (44.1 kHz / 128 kbps) are untouched and play as before; storage, names, database unchanged.
+
+### Hide App Icon (Profile → Privacy)
+- ON disables the launcher activity-alias `.ui.LauncherAlias` with `PackageManager.setComponentEnabledSetting`
+  (`DONT_KILL_APP`); OFF re-enables it. MainActivity, services, schedules, widgets and data are not touched.
+- No new permission, notification or widget. BVVR stays reachable from **Android Settings → Apps → BVVR → Open**
+  (MainActivity has a `CATEGORY_INFO` entry) and via the App info "app settings" entry.
+- Note: Android 10+ launchers may show a placeholder icon that opens App info for apps without a launcher
+  entry; some launchers (Xiaomi/HyperOS) take a few seconds or a launcher restart to refresh.
+
+### Tested / Not tested (1.0.6)
+- Unit tests (JVM): quality fallback order, per-quality bitrate, audio format constants and file size per hour,
+  Hide App Icon state mapping for both ON and OFF, plus all earlier suites.
+- Built, R8-minified and signed with the BVVR release key (same certificate as 1.0.0–1.0.5, installs as an update).
+- Not tested on a physical device here: real 480p output on your phone, launcher icon refresh timing.
+

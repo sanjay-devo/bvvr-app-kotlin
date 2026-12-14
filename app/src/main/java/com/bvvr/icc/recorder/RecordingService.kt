@@ -320,9 +320,10 @@ class RecordingService : Service(), ArmedService {
             r.setAudioSource(MediaRecorder.AudioSource.MIC)
             r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            r.setAudioChannels(1)
-            r.setAudioSamplingRate(44_100)
-            r.setAudioEncodingBitRate(128_000)
+            // 1.0.6: speech-optimised M4A (AAC-LC): mono, 24 kHz, 48 kbps (~21 MB/hour instead of ~56 MB/hour).
+            r.setAudioChannels(AUDIO_CHANNELS)
+            r.setAudioSamplingRate(AUDIO_SAMPLE_RATE)
+            r.setAudioEncodingBitRate(AUDIO_BIT_RATE)
             r.setOutputFile(file.absolutePath)
             r.setMaxFileSize((dir.usableSpace - MIN_FREE_WHILE_RECORDING).coerceAtLeast(1_000_000L))
             r.setOnInfoListener { _, what, _ ->
@@ -651,6 +652,10 @@ class RecordingService : Service(), ArmedService {
         const val ACTION_STOP = "com.bvvr.icc.action.STOP"
         const val ACTION_WIDGET_TOGGLE = "com.bvvr.icc.action.WIDGET_TOGGLE"
         const val EXTRA_FROM_SCHEDULE = "from_schedule"
+        /** 1.0.6 audio format: M4A container, AAC encoder, mono, 24 kHz, 48 kbps. */
+        const val AUDIO_CHANNELS = 1
+        const val AUDIO_SAMPLE_RATE = 24_000
+        const val AUDIO_BIT_RATE = 48_000
         private const val MIN_FREE_TO_START = 10L * 1024 * 1024
         private const val MIN_FREE_WHILE_RECORDING = 3L * 1024 * 1024
         private const val WAKELOCK_TIMEOUT_MS = 2 * 60 * 60_000L

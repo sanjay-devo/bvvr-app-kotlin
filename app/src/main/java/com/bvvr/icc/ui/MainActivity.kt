@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.Toast
 import android.view.View
 import android.transition.AutoTransition
 import android.transition.TransitionManager
@@ -33,6 +34,7 @@ import com.bvvr.icc.recorder.RecorderController
 import com.bvvr.icc.recorder.RecorderState
 import com.bvvr.icc.util.FileNames
 import com.bvvr.icc.util.Format
+import com.bvvr.icc.util.AppIcon
 import com.bvvr.icc.util.AppTheme
 import com.bvvr.icc.util.applySystemInsets
 import com.bvvr.icc.widget.BvvrWidget
@@ -175,6 +177,18 @@ class MainActivity : AppCompatActivity() {
         p.switchDark.isChecked = AppTheme.isDark(this)
         p.switchDark.setOnCheckedChangeListener { _, dark -> AppTheme.set(this, dark) }
         p.rowDarkTheme.setOnClickListener { p.switchDark.toggle() }
+
+        // 1.0.6: Hide App Icon. The launcher alias' enabled state is the source of truth.
+        p.switchHideIcon.isChecked = AppIcon.isHidden(this)
+        p.switchHideIcon.setOnCheckedChangeListener { btn, hide ->
+            if (!btn.isPressed) return@setOnCheckedChangeListener // ignore programmatic sync
+            if (AppIcon.setHidden(this, hide)) {
+                Toast.makeText(this, if (hide) R.string.app_icon_hidden else R.string.app_icon_shown, Toast.LENGTH_LONG).show()
+            } else {
+                p.switchHideIcon.isChecked = AppIcon.isHidden(this) // revert on failure
+            }
+        }
+        p.rowHideIcon.setOnClickListener { p.switchHideIcon.toggle() }
     }
 
     override fun onResume() {
