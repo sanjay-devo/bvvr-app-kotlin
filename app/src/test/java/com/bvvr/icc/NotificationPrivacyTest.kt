@@ -50,27 +50,34 @@ class NotificationPrivacyTest {
         assertEquals(NotifTreatment.SHOW, audioOnly.treatment(NotifKind.REARM))
         val videoOnly = NotifPrivacySettings(hideVideo = true)
         assertEquals(NotifTreatment.SHOW, videoOnly.treatment(NotifKind.AUDIO_ARMED))
-        assertEquals(NotifTreatment.SUPPRESS, videoOnly.treatment(NotifKind.VIDEO_ARMED))
+        // 1.0.9: the armed FGS notification is mandatory → minimised, never suppressed.
+        assertEquals(NotifTreatment.MINIMIZE, videoOnly.treatment(NotifKind.VIDEO_ARMED))
         val otherOnly = NotifPrivacySettings(hideOther = true)
         assertEquals(NotifTreatment.SUPPRESS, otherOnly.treatment(NotifKind.REARM))
         assertEquals(NotifTreatment.SUPPRESS, otherOnly.treatment(NotifKind.AUDIO_SCHEDULED))
         assertEquals(NotifTreatment.SHOW, otherOnly.treatment(NotifKind.AUDIO_RECORDING))
     }
 
-    @Test fun allOnPostsNothingButTheMandatoryRecordingNotification() {
+    @Test fun allOnPostsNothingButTheMandatoryForegroundNotifications() {
         val all = NotifPrivacySettings(true, true, true)
         assertTrue(all.allHidden)
         for (k in NotifKind.entries) {
             if (k.mandatory) assertEquals(NotifTreatment.MINIMIZE, all.treatment(k))
             else assertEquals(NotifTreatment.SUPPRESS, all.treatment(k))
         }
-        assertFalse(all.allowsArmedService(video = false))
-        assertFalse(all.allowsArmedService(video = true))
+        // 1.0.9: the armed service keeps running (minimised notification) so auto record still works.
+        assertTrue(all.allowsArmedService(video = false))
+        assertTrue(all.allowsArmedService(video = true))
+        assertTrue(all.armedMinimised(video = false))
+        assertTrue(all.armedMinimised(video = true))
         assertFalse(all.allowsPlaybackService())
     }
 
-    @Test fun onlyTheRecordingForegroundNotificationIsMandatory() {
-        assertEquals(setOf(NotifKind.AUDIO_RECORDING, NotifKind.VIDEO_RECORDING), NotifKind.entries.filter { it.mandatory }.toSet())
+    @Test fun onlyTheRecordingAndArmedForegroundNotificationsAreMandatory() {
+        assertEquals(
+            setOf(NotifKind.AUDIO_RECORDING, NotifKind.VIDEO_RECORDING, NotifKind.AUDIO_ARMED, NotifKind.VIDEO_ARMED),
+            NotifKind.entries.filter { it.mandatory }.toSet(),
+        )
         for (s in all8()) for (k in NotifKind.entries.filter { it.mandatory }) {
             assertTrue(s.treatment(k) != NotifTreatment.SUPPRESS)
         }

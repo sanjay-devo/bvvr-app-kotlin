@@ -90,8 +90,10 @@ class NotificationGateRobolectricTest {
 
     @Test fun allEightCombinationsForEveryPostableType() {
         val postable = NotifKind.entries.filter { !it.mandatory }
-        // armed, started, failure, scheduled, duplicate (+ playback, re-arm) for audio and video
-        assertTrue(postable.map { it.event }.containsAll(listOf(NotifEvent.ARMED, NotifEvent.STARTED, NotifEvent.FAILURE, NotifEvent.SCHEDULED, NotifEvent.DUPLICATE)))
+        // started, failure, scheduled, duplicate (+ playback, re-arm) for audio and video
+        // (1.0.9: ARMED is a mandatory foreground-service notification, like RECORDING)
+        assertTrue(postable.map { it.event }.containsAll(listOf(NotifEvent.STARTED, NotifEvent.FAILURE, NotifEvent.SCHEDULED, NotifEvent.DUPLICATE)))
+        assertFalse(postable.any { it.event == NotifEvent.ARMED })
         for (s in all8()) {
             apply(s)
             for (k in postable) {
@@ -205,15 +207,18 @@ class NotificationGateRobolectricTest {
 
     // ------------------------------------------------------------------ armed service policy
 
-    @Test fun noIdleArmedServiceWhileItsNotificationIsHidden() {
+    @Test fun armedServiceRunsInEveryCombinationWhenAutoRecordIsScheduled() {
+        // 1.0.9 (was the 1.0.8 bug): the Privacy switches never stop the armed service.
         ScheduleStore.save(app, ScheduleSettings(startEnabled = true), ScheduleKind.AUDIO)
         ScheduleStore.save(app, ScheduleSettings(startEnabled = true), ScheduleKind.VIDEO)
         for (s in all8()) {
             apply(s)
-            assertEquals("$s audio", !(s.hideAudio || s.hideOther), AutoRecord.shouldArm(app, ScheduleKind.AUDIO))
-            assertEquals("$s video", !(s.hideVideo || s.hideOther), AutoRecord.shouldArm(app, ScheduleKind.VIDEO))
+            assertTrue("$s audio", AutoRecord.shouldArm(app, ScheduleKind.AUDIO))
+            assertTrue("$s video", AutoRecord.shouldArm(app, ScheduleKind.VIDEO))
             assertTrue(AutoRecord.autoRecordWanted(app, ScheduleKind.AUDIO))
         }
+        ScheduleStore.save(app, ScheduleSettings(startEnabled = false), ScheduleKind.AUDIO)
+        assertFalse(AutoRecord.shouldArm(app, ScheduleKind.AUDIO)) // nothing scheduled → nothing runs
     }
 
     // ------------------------------------------------------------------ persistence
@@ -260,7 +265,7 @@ class NotificationGateRobolectricTest {
         assertNotNull(shadowOf(nm).getNotification(NotifKind.REARM.id))
     }
 
-    @Test fun bootRescheduleWithHiddenSwitchUsesAlarmClockAndPostsNothing() {
+    @Test fun bootRescheduleWithHiddenSwitchUsesExactBroadcastAlarmAndPostsNothing() {
         shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
         ScheduleStore.save(app, ScheduleSettings(startEnabled = true, stopEnabled = true), ScheduleKind.AUDIO)
         ScheduleStore.save(app, ScheduleSettings(startEnabled = true), ScheduleKind.VIDEO)
@@ -271,10 +276,11 @@ class NotificationGateRobolectricTest {
             for (kind in ScheduleKind.entries) {
                 val start = startAlarm(kind)
                 assertNotNull("$action $kind", start)
-                assertNotNull(start!!.alarmClockInfo)
-                assertTrue(shadowOf(start.operation).isActivityIntent)
-                // exactly one start alarm per kind (no leftover broadcast form)
-                assertFalse(alarms().any { shadowOf(it.operation).savedIntent.action == kind.startAction })
+                // 1.0.9: never the alarm-clock activity form (Android 13+ blocks its activity launch)
+                assertNull(start!!.alarmClockInfo)
+                assertTrue(shadowOf(start.operation).isBroadcastIntent)
+                assertEquals(1, alarms().count { shadowOf(it.operation).savedIntent.action == kind.startAction })
+                assertFalse(alarms().any { shadowOf(it.operation).isActivityIntent })
             }
             assertTrue(alarms().any { shadowOf(it.operation).savedIntent.action == ScheduleKind.AUDIO.stopAction })
             assertEquals("$action posts nothing", 0, shadowOf(nm).size())
@@ -296,7 +302,8 @@ class NotificationGateRobolectricTest {
         ScheduleStore.save(app, ScheduleSettings(startEnabled = true, stopEnabled = true), ScheduleKind.AUDIO)
         apply(NotifPrivacySettings(hideAudio = true))
         repeat(3) { ScheduleBootReceiver().onReceive(app, Intent(Intent.ACTION_MY_PACKAGE_REPLACED)) }
-        assertEquals(2, alarms().size) // one start (alarm clock) + one stop
+        assertEquals(2, alarms().size) // one start (exact broadcast) + one stop
+        assertNull(startAlarm(ScheduleKind.AUDIO)!!.alarmClockInfo)
         apply(NotifPrivacySettings())
         repeat(2) { ScheduleBootReceiver().onReceive(app, Intent(Intent.ACTION_MY_PACKAGE_REPLACED)) }
         assertEquals(2, alarms().size) // switched back: one start (broadcast) + one stop
