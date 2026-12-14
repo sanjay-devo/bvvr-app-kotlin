@@ -151,7 +151,11 @@ Root cause of the 1.0.4 "tap the notification" fallback: from Android 11 a foreg
 New permission: `WAKE_LOCK` (normal). No existing setting, schedule, file or database row changes; Room stays at version 2 with no destructive migration.
 
 ### Tested / Not tested (1.0.5)
-**Tested (build machine, no device):** signed release build (R8), `apksigner` certificate check (same key as 1.0.0–1.0.4). Unit tests and lint: see below (run after the push).
+**Tested (build machine, no device):**
+- Signed release build (Kotlin, KSP/Room, R8 minify + resource shrinking); `apksigner verify` OK, certificate SHA-1 18:7F:86:19:A8:B5:41:C2:50:6C:BD:66:56:B6:AE:E1:8F:33:BD:1D (same key as 1.0.0–1.0.4).
+- `testReleaseUnitTest`: 61 tests, 0 failures — new `AutoRecTest` (Auto record prefs defaults/round trip/keys, arm policy, start path per Android version, background-arm rule, segment choices/rotation, storage guard, restart limiter, `ScheduleMath.previous` and `isInWindow` incl. overnight and weekday windows), `VideoSettingsTest`, and all 1.0.4 tests (schedule math, persistence, video data, format).
+- `lintRelease`: 0 errors (113 warnings: dependency versions, unused legacy strings, layout hints; none blocking).
+- Room stays at version 2; no new migration and no destructive fallback.
 
 **Not tested on a device or emulator:** everything at runtime — armed-service retention of mic/camera access on Android 11/14/15/16, scheduled starts with the app closed / screen off / Doze, OEM battery savers killing the armed service, boot / update / clock-change behaviour, charger start/stop, continuous segment rotation and error restart, wake lock, camera-in-use and low-storage notifications, the new widget, torch, aspect/orientation output, details swipe, and the new settings section's look in light/dark.
 
